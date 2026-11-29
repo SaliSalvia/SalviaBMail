@@ -48,9 +48,12 @@ import androidx.documentfile.provider.DocumentFile
 import ir.salisec.autosender.App
 import ir.salisec.autosender.R
 import ir.salisec.autosender.ai.withProbe
+import ir.salisec.autosender.data.AddedProvider
 import ir.salisec.autosender.data.AiProvider
 import ir.salisec.autosender.data.Prefs
+import ir.salisec.autosender.data.ProviderCatalog
 import ir.salisec.autosender.data.ProviderConfig
+import ir.salisec.autosender.data.newProviderId
 import ir.salisec.autosender.data.ReportReader
 import ir.salisec.autosender.mail.EmailAutoconfig
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +125,9 @@ fun SettingsScreen(
 
     var probingAi by remember { mutableStateOf(false) }
     var aiStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var showCatalog by remember { mutableStateOf(false) }
+    var showAdvancedAi by remember { mutableStateOf(false) }
+    var confirmDeleteProvider by remember { mutableStateOf(false) }
 
     var testingYou by remember { mutableStateOf(false) }
     var youStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -243,12 +249,28 @@ fun SettingsScreen(
         }
         k9Notice?.let { (ok, msg) -> Chip(msg, if (ok) GreenOk else RedErr) }
 
-        // 1. AI provider (hcnsec / Google AI Studio / Groq / OpenRouter) + live model probe
+        // 1. AI providers (built-in + any number the user adds) + live model probe
         val prov = s.provider()
         val cfg = s.config(prov)
         fun updateCfg(change: (ProviderConfig) -> ProviderConfig) {
             s = s.withConfig(prov, change(s.config(prov)))
             saved = false
+        }
+        fun updateAddedProvider(change: (AiProvider) -> AiProvider) {
+            s = s.copy(
+                addedProviders = s.addedProviders.map {
+                    if (it.provider.id == prov.id) it.copy(provider = change(it.provider)) else it
+                }
+            )
+            saved = false
+        }
+        fun addProvider(added: AddedProvider) {
+            s = s.copy(addedProviders = s.addedProviders + added, aiProvider = added.provider.id)
+            saved = false
+            aiStatus = null
+            showCatalog = false
+            showAdvancedAi = false
+            confirmDeleteProvider = false
         }
         Section(
             header = "۱. هوش مصنوعی (انتخاب پرووایدر)",
@@ -256,18 +278,20 @@ fun SettingsScreen(
             badge = if (cfg.verified && cfg.model.isNotBlank()) cfg.model else if (cfg.key.isNotBlank()) "اتصال آماده" else "نیاز به کلید/شناسه",
             badgeColor = if (cfg.verified) GreenOk else if (cfg.key.isNotBlank()) OrangeWarn else RedErr
         ) {
-            SubTitle("پرووایدر فعال را انتخاب کنید؛ برای هر پرووایدر کلید و مدل جدا ذخیره می‌شود. فقط پرووایدرهای دارای اطلاعات کامل اتصال در فال‌بک خودکار شرکت می‌کنند.")
+            SubTitle("پرووایدر فعال را انتخاب کنید؛ برای هر پرووایدر کلید و مدل جدا ذخیره می‌شود. هر تعداد API دلخواه (از کاتالوگ یا کاملاً سفارشی) می‌توانید اضافه کنید. فقط پرووایدرهای دارای اطلاعات کامل اتصال در فال‌بک خودکار شرکت می‌کنند.")
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AiProvider.values().forEach { p ->
+                s.allProviders().forEach { p ->
                     FilterChip(
                         selected = prov == p,
                         onClick = {
                             s = s.copy(aiProvider = p.id)
                             saved = false
                             aiStatus = null
+                            confirmDeleteProvider = false
+                            showAdvancedAi = false
                         },
                         label = {
                             val pc = s.config(p)
@@ -277,7 +301,65 @@ fun SettingsScreen(
                     )
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showCatalog = !showCatalog },
+                    modifier = Modifier.weight(1f).testTag("settings_ai_catalog")
+                ) {
+                    Text(if (showCatalog) "بستن کاتالوگ" else "افزودن از کاتالوگ")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val number = s.addedProviders.count { it.provider.title.startsWith("پرووایدر سفارشی") } + 1
+                        addProvider(
+                            ProviderCatalog.blankCustom(
+                                newProviderId(s.allProviders().map { it.id }),
+                                "پرووایدر سفارشی $number"
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f).testTag("settings_ai_custom")
+                ) {
+                    Text("پرووایدر سفارشی")
+                }
+            }
+            if (showCatalog) {
+                SubTitle("یک سرویس را انتخاب کنید تا با نشانی اتصالش اضافه شود؛ از هر سرویس می‌توانید چند حساب/کلید جدا اضافه کنید.")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProviderCatalog.presets.forEach { preset ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                addProvider(
+                                    ProviderCatalog.instantiate(preset, newProviderId(s.allProviders().map { it.id }))
+                                )
+                            },
+                            label = { Text(preset.title) }
+                        )
+                    }
+                }
+            }
             SubTitle(prov.hint)
+            if (prov.custom) {
+                LabeledField(
+                    "نام نمایشی این پرووایدر",
+                    prov.title,
+                    modifier = Modifier.testTag("settings_ai_name")
+                ) { v ->
+                    updateAddedProvider { p -> p.copy(title = v, shortName = v.trim().take(18).ifBlank { p.shortName }) }
+                }
+                FilterChip(
+                    selected = prov.freeTier,
+                    onClick = { updateAddedProvider { p -> p.copy(freeTier = !p.freeTier) } },
+                    label = { Text("سطح رایگان/سهمیه‌دار (تلاش مجدد بیشتر و کنار گذاشتن مدل پرشده)") }
+                )
+            }
             if (prov.keyUrl.isNotBlank()) {
                 OutlinedButton(
                     onClick = {
@@ -302,8 +384,48 @@ fun SettingsScreen(
             ) { v ->
                 updateCfg { c -> c.copy(key = v, verified = false) }
             }
-            LabeledField("آدرس Endpoint", cfg.endpoint, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)) { v ->
+            LabeledField(
+                if (prov.custom) "آدرس Endpoint (فقط HTTPS؛ آدرس کامل chat/completions یا پایهٔ /v1)" else "آدرس Endpoint",
+                cfg.endpoint,
+                placeholder = prov.defaultEndpoint,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+            ) { v ->
                 updateCfg { c -> c.copy(endpoint = v, verified = false) }
+            }
+            if (cfg.endpoint.trim().startsWith("http://", ignoreCase = true)) {
+                Chip("فقط HTTPS پشتیبانی می‌شود؛ آدرس http:// توسط اندروید مسدود است.", RedErr)
+            }
+            if (prov.custom) {
+                FilterChip(
+                    selected = showAdvancedAi,
+                    onClick = { showAdvancedAi = !showAdvancedAi },
+                    label = { Text("تنظیمات پیشرفته (هدر احراز هویت، هدرهای اضافه، آدرس لیست مدل‌ها)") }
+                )
+                if (showAdvancedAi) {
+                    LabeledField(
+                        "نام هدر احراز هویت (خالی = Authorization: Bearer؛ مثلاً api-key یا x-api-key برای ارسال کلید خام)",
+                        cfg.authHeader,
+                        placeholder = "Authorization"
+                    ) { v ->
+                        updateCfg { c -> c.copy(authHeader = v, verified = false) }
+                    }
+                    LabeledField(
+                        "هدرهای اضافه (هر خط: Name: value)",
+                        cfg.extraHeaders,
+                        multiline = true,
+                        placeholder = "HTTP-Referer: https://example.com"
+                    ) { v ->
+                        updateCfg { c -> c.copy(extraHeaders = v, verified = false) }
+                    }
+                    LabeledField(
+                        "آدرس لیست مدل‌ها (اختیاری؛ خالی = ساخت خودکار از Endpoint)",
+                        cfg.modelsUrl,
+                        placeholder = "https://api.example.com/v1/models",
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                    ) { v ->
+                        updateCfg { c -> c.copy(modelsUrl = v, verified = false) }
+                    }
+                }
             }
 
             FlowRow(
@@ -330,7 +452,7 @@ fun SettingsScreen(
             BigButton(
                 text = if (probingAi) "در حال سنجش مدل‌های ${prov.shortName}..." else "سنجش API و انتخاب قوی‌ترین مدل ${if (prov.freeTier) "رایگان " else ""}در دسترس",
                 loading = probingAi,
-                enabled = cfg.key.isNotBlank(),
+                enabled = cfg.key.isNotBlank() && cfg.endpoint.ifBlank { prov.defaultEndpoint }.isNotBlank(),
                 modifier = Modifier.testTag("settings_probe_ai")
             ) {
                 scope.launch {
@@ -390,6 +512,48 @@ fun SettingsScreen(
             ) { raw ->
                 maxAiCallsStr = raw.filter { it.isDigit() }.take(1)
                 saved = false
+            }
+
+            if (prov.custom) {
+                if (!confirmDeleteProvider) {
+                    OutlinedButton(
+                        onClick = { confirmDeleteProvider = true },
+                        modifier = Modifier.fillMaxWidth().testTag("settings_ai_delete")
+                    ) {
+                        Text("حذف این پرووایدر")
+                    }
+                } else {
+                    SubTitle("«${prov.title}» همراه با کلید و تنظیماتش برای همیشه پاک می‌شود.", RedErr)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { confirmDeleteProvider = false },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("انصراف")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val base = normalizedSettings()
+                                val next = base.copy(
+                                    addedProviders = base.addedProviders.filterNot { it.provider.id == prov.id },
+                                    aiProvider = AiProvider.HCNSEC.id
+                                )
+                                s = next
+                                app.prefs.save(next)
+                                saved = true
+                                aiStatus = null
+                                confirmDeleteProvider = false
+                                showAdvancedAi = false
+                            },
+                            modifier = Modifier.weight(1f).testTag("settings_ai_delete_confirm")
+                        ) {
+                            Text("تأیید حذف")
+                        }
+                    }
+                }
             }
         }
 

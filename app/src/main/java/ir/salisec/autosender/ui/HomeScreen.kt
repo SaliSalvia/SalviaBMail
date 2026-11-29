@@ -300,7 +300,7 @@ fun HomeScreen(app: App, go: (Screen) -> Unit) {
 
             HomeCard(
                 title = "تنظیمات، ۴ الگوی ایمیل، APIها و پوشه sitest",
-                subtitle = "تنظیم ۱ باره You.com، هوش مصنوعی (hcnsec / Gemini / Groq / OpenRouter با انتخاب قوی‌ترین مدل)، ۴ قالب الگو و پوشه sitest",
+                subtitle = "تنظیم ۱ باره You.com، هوش مصنوعی (هر پرووایدر سازگار با OpenAI با انتخاب قوی‌ترین مدل)، ۴ قالب الگو و پوشه sitest",
                 icon = Icons.Default.Settings,
                 accent = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("home_card_settings")

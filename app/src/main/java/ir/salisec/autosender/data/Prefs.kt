@@ -27,7 +27,7 @@ data class Settings(
     val hcnsAvailableModels: String = "",
     val enableCriticPass: Boolean = true,
     val maxAiCallsPerEmail: Int = 3,
-    // AI provider choice: HCNSEC | GOOGLE | GROQ | OPENROUTER (each keeps its own key + model state;
+    // AI provider choice: HCNSEC | GOOGLE | GROQ | OPENROUTER | id of an added provider (each keeps its own key + model state;
     // the hcns* fields above are the HCNSEC provider's state, kept as-is for existing installs)
     val aiProvider: String = "HCNSEC",
     // when the chosen provider fails or its free daily quota is used up, try the other keyed providers
@@ -35,6 +35,8 @@ data class Settings(
     val google: ProviderConfig = ProviderConfig(endpoint = GOOGLE_CHAT_ENDPOINT),
     val groq: ProviderConfig = ProviderConfig(endpoint = GROQ_CHAT_ENDPOINT),
     val openRouter: ProviderConfig = ProviderConfig(endpoint = OPENROUTER_CHAT_ENDPOINT),
+    // providers the user added (catalog presets or fully custom OpenAI-compatible endpoints)
+    val addedProviders: List<AddedProvider> = emptyList(),
     // 4 Structural Reference Templates for hcnsec style & persuasion guidance
     val template1: String = "",
     val template2: String = "",
@@ -87,11 +89,24 @@ data class Settings(
         4 to template4.trim()
     ).filter { it.second.isNotBlank() }
 
-    /** The provider selected in settings (unknown ids fall back to HCNSEC). */
-    fun provider(): AiProvider = AiProvider.fromId(aiProvider)
+    /** Built-in providers followed by the ones the user added (in the order they were added). */
+    fun allProviders(): List<AiProvider> = AiProvider.BUILTIN + addedProviders.map { it.provider }
 
-    fun config(p: AiProvider): ProviderConfig = when (p) {
-        AiProvider.HCNSEC -> ProviderConfig(
+    /** Resolves any provider id (built-in or added); null when it does not exist (e.g. deleted meanwhile). */
+    fun providerByIdOrNull(id: String?): AiProvider? {
+        val t = id?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        return allProviders().firstOrNull { it.id.equals(t, ignoreCase = true) }
+    }
+
+    /** Like [providerByIdOrNull]; unknown ids fall back to HCNSEC. */
+    fun providerById(id: String?): AiProvider = providerByIdOrNull(id) ?: AiProvider.HCNSEC
+
+    /** The provider selected in settings (unknown ids fall back to HCNSEC). */
+    fun provider(): AiProvider = providerById(aiProvider)
+
+    fun config(p: AiProvider): ProviderConfig = when (p.id) {
+        AiProvider.HCNSEC.id -> ProviderConfig(
             key = hcnsKey,
             endpoint = hcnsEndpoint,
             model = hcnsModel,
@@ -99,13 +114,15 @@ data class Settings(
             verified = hcnsModelVerified,
             availableModels = hcnsAvailableModels
         )
-        AiProvider.GOOGLE -> google
-        AiProvider.GROQ -> groq
-        AiProvider.OPENROUTER -> openRouter
+        AiProvider.GOOGLE.id -> google
+        AiProvider.GROQ.id -> groq
+        AiProvider.OPENROUTER.id -> openRouter
+        else -> addedProviders.firstOrNull { it.provider.id == p.id }?.config
+            ?: ProviderConfig(endpoint = p.defaultEndpoint)
     }
 
-    fun withConfig(p: AiProvider, c: ProviderConfig): Settings = when (p) {
-        AiProvider.HCNSEC -> copy(
+    fun withConfig(p: AiProvider, c: ProviderConfig): Settings = when (p.id) {
+        AiProvider.HCNSEC.id -> copy(
             hcnsKey = c.key,
             hcnsEndpoint = c.endpoint,
             hcnsModel = c.model,
@@ -113,23 +130,30 @@ data class Settings(
             hcnsModelVerified = c.verified,
             hcnsAvailableModels = c.availableModels
         )
-        AiProvider.GOOGLE -> copy(google = c)
-        AiProvider.GROQ -> copy(groq = c)
-        AiProvider.OPENROUTER -> copy(openRouter = c)
+        AiProvider.GOOGLE.id -> copy(google = c)
+        AiProvider.GROQ.id -> copy(groq = c)
+        AiProvider.OPENROUTER.id -> copy(openRouter = c)
+        else -> copy(
+            addedProviders = addedProviders.map { if (it.provider.id == p.id) it.copy(config = c) else it }
+        )
     }
 
     fun activeConfig(): ProviderConfig = config(provider())
 
+    /** A provider can be called only with a key and a resolvable endpoint. */
+    fun isProviderUsable(p: AiProvider): Boolean {
+        val c = config(p)
+        return c.key.isNotBlank() && c.endpoint.ifBlank { p.defaultEndpoint }.isNotBlank()
+    }
+
     /**
-     * Providers to try, in order: the selected one first (if it has a key), then — when fallback is
-     * enabled — every other provider that has a key. Empty = no AI key configured at all.
+     * Providers to try, in order: the selected one first (if it is usable), then — when fallback is
+     * enabled — every other usable provider (built-ins first, then added ones in creation order).
+     * Empty = no AI key configured at all.
      */
     fun aiProviderChain(): List<AiProvider> {
         val active = provider()
-        val keyed = AiProvider.values().filter { p ->
-            val c = config(p)
-            c.key.isNotBlank()
-        }
+        val keyed = allProviders().filter { isProviderUsable(it) }
         return if (aiFallbackEnabled) {
             keyed.filter { it == active } + keyed.filter { it != active }
         } else {
@@ -193,7 +217,12 @@ class Prefs(context: Context) {
         }
     }
 
-    fun load(): Settings = Settings(
+    fun load(): Settings {
+        val added = AddedProviderCodec.decode(sp.getString("addedProviders", ""))
+        val knownIds = AiProvider.BUILTIN.map { it.id } + added.map { it.provider.id }
+        val savedChoice = sp.getString("aiProvider", AiProvider.HCNSEC.id)!!.trim()
+        val selectedProvider = knownIds.firstOrNull { it.equals(savedChoice, ignoreCase = true) } ?: AiProvider.HCNSEC.id
+        return Settings(
         accountSetupDone = sp.getBoolean("accountSetupDone", false),
         fromName = sp.getString("fromName", "SaliSecure Security Team")!!,
         fromEmail = sp.getString("fromEmail", "")!!,
@@ -208,11 +237,12 @@ class Prefs(context: Context) {
         hcnsAvailableModels = sp.getString("hcnsAvailableModels", "")!!,
         enableCriticPass = sp.getBoolean("enableCriticPass", true),
         maxAiCallsPerEmail = sp.getInt("maxAiCallsPerEmail", 3).coerceIn(1, 3),
-        aiProvider = AiProvider.fromId(sp.getString("aiProvider", AiProvider.HCNSEC.id)).id,
+        aiProvider = selectedProvider,
         aiFallbackEnabled = sp.getBoolean("aiFallbackEnabled", true),
         google = loadProvider("google", AiProvider.GOOGLE),
         groq = loadProvider("groq", AiProvider.GROQ),
         openRouter = loadProvider("openRouter", AiProvider.OPENROUTER),
+        addedProviders = added,
         template1 = sp.getString("template1", "")!!,
         template2 = sp.getString("template2", "")!!,
         template3 = sp.getString("template3", "")!!,
@@ -247,7 +277,8 @@ class Prefs(context: Context) {
         unsubscribeFooter = sp.getString("unsubscribeFooter", DEFAULT_FOOTER)!!.ifBlank { DEFAULT_FOOTER },
         suppressed = sp.getString("suppressed", "")!!,
         sitestFolderUri = sp.getString("sitestFolderUri", "")!!
-    )
+        )
+    }
 
     fun save(s: Settings) {
         val e = sp.edit()
@@ -265,7 +296,7 @@ class Prefs(context: Context) {
             .putString("hcnsAvailableModels", s.hcnsAvailableModels)
             .putBoolean("enableCriticPass", s.enableCriticPass)
             .putInt("maxAiCallsPerEmail", s.maxAiCallsPerEmail.coerceIn(1, 3))
-            .putString("aiProvider", AiProvider.fromId(s.aiProvider).id)
+            .putString("aiProvider", s.providerById(s.aiProvider).id)
             .putBoolean("aiFallbackEnabled", s.aiFallbackEnabled)
             .putString("template1", s.template1.trim())
             .putString("template2", s.template2.trim())
@@ -304,6 +335,7 @@ class Prefs(context: Context) {
         saveProvider(e, "google", AiProvider.GOOGLE, s.google)
         saveProvider(e, "groq", AiProvider.GROQ, s.groq)
         saveProvider(e, "openRouter", AiProvider.OPENROUTER, s.openRouter)
+        e.putString("addedProviders", AddedProviderCodec.encode(s.addedProviders.map { normalizeAdded(it) }))
         e.apply()
     }
 
@@ -323,6 +355,22 @@ class Prefs(context: Context) {
             .putString("$prefix.reviewModel", c.reviewModel.trim())
             .putBoolean("$prefix.verified", c.verified)
             .putString("$prefix.availableModels", c.availableModels)
+    }
+
+    /** Trims secrets/URLs of an added provider before it is persisted. */
+    private fun normalizeAdded(a: AddedProvider): AddedProvider {
+        val c = a.config
+        return a.copy(
+            config = c.copy(
+                key = c.key.trim(),
+                endpoint = normalizeChatEndpoint(c.endpoint, a.provider.defaultEndpoint),
+                model = c.model.trim(),
+                reviewModel = c.reviewModel.trim(),
+                authHeader = c.authHeader.trim(),
+                extraHeaders = c.extraHeaders.trim(),
+                modelsUrl = c.modelsUrl.trim()
+            )
+        )
     }
 
     /** PRIVACY.md "delete all data": wipes every encrypted setting. */

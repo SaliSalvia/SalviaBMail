@@ -34,7 +34,8 @@ data class ModelProbeResult(
 
 /** Stores a probe result on the provider it came from (selected/review model, model list, verified flag). */
 fun Settings.withProbe(probe: ModelProbeResult): Settings {
-    val p = AiProvider.fromId(probe.provider)
+    // A provider deleted while its probe was running must not leak the result into another provider
+    val p = providerByIdOrNull(probe.provider) ?: return this
     return withConfig(
         p,
         config(p).copy(
@@ -69,7 +70,8 @@ private class AiHttpException(message: String, val code: Int) : RuntimeException
 
 /**
  * OpenAI-compatible maximum-conversion B2B copy engine. One client serves every [AiProvider]
- * (hcnsec, Google AI Studio, Groq, OpenRouter):
+ * (hcnsec, Google AI Studio, Groq, OpenRouter and any provider the user added: OpenAI, DeepSeek,
+ * Mistral, Together, custom HTTPS endpoints, ...):
  *  1. PROBE  - discovers /models, drops non-chat (and, for OpenRouter, non-free) models, ranks the rest
  *              by capability and probes the top candidates to pick the strongest one that really answers
  *  2. DRAFT  - synthesizes You.com company intelligence + PDF evidence + up to 4 user reference templates;
@@ -101,6 +103,48 @@ class AiClient(private val client: OkHttpClient) {
         cooldownUntil[cooldownKey(p, model)] = System.currentTimeMillis() + forMs
     }
 
+    /** Request-parameter dialect a specific "provider|model" turned out to need (learned from 400 answers). */
+    private data class ParamQuirks(val completionTokens: Boolean = false, val noTemperature: Boolean = false)
+
+    private val quirkMap = ConcurrentHashMap<String, ParamQuirks>()
+
+    /**
+     * Newer OpenAI models reject `max_tokens` (they want `max_completion_tokens`) and some reasoning
+     * models reject a custom `temperature`. Reads the provider's 400 text, remembers the fix for this
+     * model and returns true when something new was learned, i.e. the request is worth repeating.
+     */
+    internal fun learnQuirks(provider: AiProvider, model: String, body: String): Boolean {
+        val l = body.lowercase()
+        val key = cooldownKey(provider, model)
+        val cur = quirkMap[key] ?: ParamQuirks()
+        var next = cur
+        if (!cur.completionTokens && l.contains("max_completion_tokens") && l.contains("max_tokens")) {
+            next = next.copy(completionTokens = true)
+        }
+        if (!cur.noTemperature && l.contains("temperature") &&
+            (l.contains("unsupported") || l.contains("does not support") || l.contains("not supported") || l.contains("only the default"))
+        ) {
+            next = next.copy(noTemperature = true)
+        }
+        if (next == cur) return false
+        quirkMap[key] = next
+        return true
+    }
+
+    /** Auth + extra headers of one provider; the key only ever goes to that provider's own endpoint. */
+    private fun Request.Builder.applyProviderHeaders(provider: AiProvider, cfg: ProviderConfig): Request.Builder {
+        val key = cfg.key.trim()
+        val name = cfg.authHeader.trim()
+        if (name.isEmpty() || name.equals("Authorization", ignoreCase = true)) {
+            header("Authorization", "Bearer $key")
+        } else {
+            header(name, key)
+        }
+        cfg.extraHeaderPairs().forEach { (k, v) -> header(k, v) }
+        if (provider == AiProvider.OPENROUTER) header("X-Title", APP_TITLE)
+        return this
+    }
+
     fun modelsEndpoint(chatEndpoint: String): String {
         val clean = chatEndpoint.trim().trimEnd('/')
         return when {
@@ -128,11 +172,10 @@ class AiClient(private val client: OkHttpClient) {
         }
         try {
             val endpoint = resolveChatEndpoint(provider, cfg)
-            val modelsUrl = modelsEndpoint(endpoint)
+            val modelsUrl = cfg.modelsUrl.trim().ifBlank { modelsEndpoint(endpoint) }
             val reqBuilder = Request.Builder()
                 .url(modelsUrl)
-                .header("Authorization", "Bearer " + cfg.key.trim())
-            if (provider == AiProvider.OPENROUTER) reqBuilder.header("X-Title", APP_TITLE)
+                .applyProviderHeaders(provider, cfg)
             val rawModels = client.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS)
@@ -250,9 +293,9 @@ class AiClient(private val client: OkHttpClient) {
             .build()
         val temp = effectiveTemperature(provider, modelId, 0.0)
         val tokens = effectiveMaxTokens(provider, modelId, 16)
-        var raw = postChat(provider, cfg, endpoint, modelId, msgs, temp, tokens, true, c)
+        var raw = postChatLearning(provider, cfg, endpoint, modelId, msgs, temp, tokens, true, c)
         if (raw.code == 400 && extraParams(provider, modelId).isNotEmpty()) {
-            raw = postChat(provider, cfg, endpoint, modelId, msgs, temp, tokens, false, c)
+            raw = postChatLearning(provider, cfg, endpoint, modelId, msgs, temp, tokens, false, c)
         }
         when {
             raw.code in 200..299 && raw.body.contains("choices") -> ProbeOutcome(true, raw.code)
@@ -268,21 +311,41 @@ class AiClient(private val client: OkHttpClient) {
 
     /** Extracts chat-capable model ids from a provider's GET /models body. */
     internal fun parseModelList(provider: AiProvider, raw: String): List<String> {
-        val root = JSONObject(raw)
-        val arr = root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
+        // Most APIs answer {"data":[...]}; Cohere uses "models" and Together a bare top-level array
+        val arr = if (raw.trimStart().startsWith("[")) {
+            JSONArray(raw)
+        } else {
+            val root = JSONObject(raw)
+            root.optJSONArray("data") ?: root.optJSONArray("models") ?: JSONArray()
+        }
         val out = LinkedHashSet<String>()
         for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            var id = o.optString("id", "").trim()
+            val o = arr.optJSONObject(i)
+            var id = if (o != null) {
+                o.optString("id", "").trim().ifBlank { o.optString("name", "").trim() }
+            } else {
+                arr.optString(i, "").trim()
+            }
             if (id.isBlank() || id == "null") continue
             if (provider == AiProvider.GOOGLE) id = id.removePrefix("models/")
-            // Groq marks retired models with active=false
-            if (o.has("active") && !o.optBoolean("active", true)) continue
-            if (provider == AiProvider.OPENROUTER && !isFreeOpenRouterModel(o, id)) continue
-            if (!hasTextOutput(o)) continue
+            if (o != null) {
+                // Groq marks retired models with active=false
+                if (o.has("active") && !o.optBoolean("active", true)) continue
+                if (provider == AiProvider.OPENROUTER && !isFreeOpenRouterModel(o, id)) continue
+                if (!hasTextOutput(o)) continue
+                if (isNonChatType(o)) continue
+            } else if (provider == AiProvider.OPENROUTER) {
+                continue
+            }
             out.add(id)
         }
         return out.toList()
+    }
+
+    /** Some catalogs (Together, ...) tag every model with a type; embeddings/images/audio are not chat models. */
+    private fun isNonChatType(o: JSONObject): Boolean {
+        val t = o.optString("type", "").trim().lowercase()
+        return t in setOf("embedding", "embeddings", "image", "audio", "moderation", "rerank", "tts", "transcribe")
     }
 
     private fun isFreeOpenRouterModel(o: JSONObject, id: String): Boolean {
@@ -443,22 +506,43 @@ class AiClient(private val client: OkHttpClient) {
         withExtras: Boolean,
         http: OkHttpClient
     ): RawResponse {
+        val quirks = quirkMap[cooldownKey(provider, model)] ?: ParamQuirks()
         val payload = JSONObject()
             .put("model", model)
             .put("messages", messages)
-            .put("temperature", temperature)
-            .put("max_tokens", maxTokens)
             .put("stream", false)
+        if (!quirks.noTemperature) payload.put("temperature", temperature)
+        payload.put(if (quirks.completionTokens) "max_completion_tokens" else "max_tokens", maxTokens)
         if (withExtras) extraParams(provider, model).forEach { (k, v) -> payload.put(k, v) }
         val builder = Request.Builder()
             .url(endpoint)
-            .header("Authorization", "Bearer " + cfg.key.trim())
+            .applyProviderHeaders(provider, cfg)
             .header("Content-Type", "application/json")
-        if (provider == AiProvider.OPENROUTER) builder.header("X-Title", APP_TITLE)
         val req = builder.post(payload.toString().toRequestBody("application/json".toMediaType())).build()
         http.newCall(req).execute().use { resp ->
             return RawResponse(resp.code, resp.body?.string().orEmpty(), resp.header("Retry-After"))
         }
+    }
+
+    /** [postChat] that repeats a 400 once or twice after learning which parameters this model rejects. */
+    private fun postChatLearning(
+        provider: AiProvider,
+        cfg: ProviderConfig,
+        endpoint: String,
+        model: String,
+        messages: JSONArray,
+        temperature: Double,
+        maxTokens: Int,
+        withExtras: Boolean,
+        http: OkHttpClient
+    ): RawResponse {
+        var raw = postChat(provider, cfg, endpoint, model, messages, temperature, maxTokens, withExtras, http)
+        var guard = 0
+        while (raw.code == 400 && guard < 2 && learnQuirks(provider, model, raw.body)) {
+            raw = postChat(provider, cfg, endpoint, model, messages, temperature, maxTokens, withExtras, http)
+            guard++
+        }
+        return raw
     }
 
     private companion object {
@@ -487,7 +571,7 @@ class AiClient(private val client: OkHttpClient) {
         // Selected provider first, then (if enabled) every other provider that has a key
         val chain = s.aiProviderChain()
         if (chain.isEmpty()) {
-            throw RuntimeException("کلید API هیچ پرووایدر هوش مصنوعی (hcnsec / Google AI Studio / Groq / OpenRouter) در تنظیمات وارد نشده است")
+            throw RuntimeException("کلید API هیچ پرووایدر هوش مصنوعی در تنظیمات وارد نشده است")
         }
 
         // Previous drafts and customer replies are context, never numeric evidence for new claims.
@@ -535,9 +619,14 @@ class AiClient(private val client: OkHttpClient) {
             if (model.isBlank()) model = known.firstOrNull() ?: prov.fallbackModel
 
             val candidates = (listOf(model) + known.filter { isChatModel(it) })
+                .filter { it.isNotBlank() }
                 .distinct()
                 .filterNot { isCoolingDown(prov, it) }
                 .take(if (prov.freeTier) MAX_FREE_CANDIDATES else MAX_PAID_CANDIDATES)
+            if (candidates.isEmpty()) {
+                lastDraftError = RuntimeException("هیچ مدل فعالی برای ${prov.title} در دسترس نیست (مدل مشخص نشده یا سهمیه پر است)")
+                continue@providerLoop
+            }
 
             for ((idx, candidate) in candidates.withIndex()) {
                 try {
@@ -860,6 +949,7 @@ ${untrustedSourceBoundary()}"""
     ): ModelCallOutput {
         val cfg = s.config(provider)
         if (cfg.key.isBlank()) throw RuntimeException("کلید ${provider.title} در تنظیمات وارد نشده است")
+        if (model.isBlank()) throw RuntimeException("مدلی برای ${provider.title} مشخص نشده؛ «سنجش API» را بزنید یا نام مدل را دستی وارد کنید")
         val endpoint = resolveChatEndpoint(provider, cfg)
         val temp = effectiveTemperature(provider, model, temperature)
         val tokens = effectiveMaxTokens(provider, model, maxTokens)
@@ -876,7 +966,7 @@ ${untrustedSourceBoundary()}"""
         var lastError = "${provider.title} پاسخی نداد"
         for (attempt in 0 until maxAttempts) {
             try {
-                val raw = postChat(provider, cfg, endpoint, model, messages, temp, tokens, withExtras, timedClient)
+                val raw = postChatLearning(provider, cfg, endpoint, model, messages, temp, tokens, withExtras, timedClient)
 
                 // Some gateways (OpenRouter) answer HTTP 200 with {"error": {"code": 429, ...}} and no choices
                 val parsed: JSONObject? =
