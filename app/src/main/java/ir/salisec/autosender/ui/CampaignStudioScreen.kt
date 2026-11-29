@@ -600,7 +600,7 @@ fun CampaignStudioScreen(
                 var s = app.prefs.load()
                 val aiProviders = s.aiProviderChain()
                 if (aiProviders.isEmpty()) {
-                    genError = "کلید API هیچ پرووایدر هوش مصنوعی (hcnsec / Google AI Studio / Groq / OpenRouter) در تنظیمات وارد نشده است."
+                    genError = "کلید API هیچ پرووایدر هوش مصنوعی در تنظیمات وارد نشده است."
                     batchGenerating = false
                     return@launch
                 }
@@ -1008,7 +1008,7 @@ fun CampaignStudioScreen(
 
                 if (!currentSettings.hasAiKey() || currentSettings.youKey.isBlank()) {
                     Chip(
-                        if (!currentSettings.hasAiKey()) "کلید هوش مصنوعی (hcnsec / Gemini / Groq / OpenRouter) وارد نشده است (کلیک برای تنظیمات)"
+                        if (!currentSettings.hasAiKey()) "کلید هوش مصنوعی (هیچ پرووایدری) وارد نشده است (کلیک برای تنظیمات)"
                         else "کلید You.com خالی است (تحلیل از وب‌سایت زنده + ۲ PDF انجام می‌شود)",
                         if (!currentSettings.hasAiKey()) RedErr else OrangeWarn,
                         onClick = onOpenSettings
