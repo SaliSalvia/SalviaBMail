@@ -159,7 +159,10 @@ object AttachmentPolicy {
 
     fun isPersianName(name: String): Boolean {
         val n = normalize(name)
-        return faMarkers.any { n.contains(it) }
+        if (faMarkers.any { n.contains(it) }) return true
+        // v3.1: real-world Persian filenames without _fa markers still carry Persian
+        // script («گزارش نمونه.pdf»); the script itself is a reliable language signal.
+        return FolderMatcher.hasPersianScript(name)
     }
 
     fun isEnglishName(name: String): Boolean {
@@ -168,6 +171,16 @@ object AttachmentPolicy {
         // Support real-world filenames like "2026-11-14_13-06_trial.pdf" (English trial without _en suffix)
         return isTrialName(name) && !isPersianName(name)
     }
+
+    /** "fa", "en" or null when the filename carries no language signal at all. */
+    fun languageOf(name: String): String? = when {
+        isPersianName(name) && !isEnglishName(name) -> "fa"
+        isEnglishName(name) && !isPersianName(name) -> "en"
+        else -> null
+    }
+
+    /** `.pdf` extension, case-insensitive, ignoring trailing whitespace. */
+    fun isPdfExtension(name: String): Boolean = name.trim().lowercase().endsWith(".pdf")
 
     /** Parses a filename timestamp (e.g. `2026-11-14_13-06_trial_fa.pdf`) into epoch millis, or 0L. */
     fun extractFilenameTimestamp(name: String): Long {
@@ -205,50 +218,82 @@ object AttachmentPolicy {
             .thenBy { it.name.lowercase() }
     )
 
-    /** Validates the exact two filenames independently of filesystem ordering. */
+    /**
+     * Validates the exact two filenames independently of filesystem ordering.
+     *
+     * v3.1: the two files no longer need identical filename stems — real-world report
+     * generators save the Persian and English trial minutes apart (different
+     * timestamps) or with slightly different naming. The pair is valid when both are
+     * PDFs, neither is marked as a full/paid report, and exactly one is Persian and
+     * one English. Pages and hashes are still enforced by AttachmentGuard at
+     * approval and send time.
+     */
     fun isValidTrialPair(names: List<String>): Boolean {
-        if (names.size != 2 || names.any { !it.trim().lowercase().endsWith(".pdf") }) return false
-        val eligible = names.all { isTrialName(it) && !isFullName(it) }
-        return eligible &&
-            names.count { isPersianName(it) && !isEnglishName(it) } == 1 &&
-            names.count { isEnglishName(it) && !isPersianName(it) } == 1 &&
-            pairKey(names[0]) == pairKey(names[1])
+        if (names.size != 2 || names.any { !isPdfExtension(it) }) return false
+        if (names.any { isFullName(it) }) return false
+        return names.count { languageOf(it) == "fa" } == 1 &&
+            names.count { languageOf(it) == "en" } == 1
     }
 
     /** Finds the best filename-matched pair before PDF page parsing. */
-    fun selectTrialCandidates(pdfs: List<PdfDoc>): List<PdfDoc> {
-        val eligible = pdfs.filter {
-            isTrialName(it.name) && !isFullName(it.name) &&
-                it.name.trim().lowercase().endsWith(".pdf")
+    fun selectTrialCandidates(pdfs: List<PdfDoc>): List<PdfDoc> =
+        selectBestPair(pdfs, requireTwoPages = false)
+
+    /** Selects only a readable, two-page Persian/English trial pair. */
+    fun selectTrialPair(pdfs: List<PdfDoc>): List<PdfDoc> =
+        selectBestPair(pdfs, requireTwoPages = true)
+
+    /**
+     * Tiered, fail-closed pair selection:
+     *  1. trial-marked Persian + English pair — same filename family, or the two
+     *     files were clearly saved in the same scan (same date, stems drifted by a
+     *     minute/timestamp — the common real-world case v3.1 fixes)
+     *  2. language-classified Persian + English pair without trial markers
+     *     (e.g. `summary_fa.pdf` + `summary_en.pdf`)
+     * Unlabeled files never match: a pair must always carry a language signal, and
+     * full/paid reports and (for [selectTrialPair]) non-two-page files are excluded
+     * in every tier.
+     */
+    private fun selectBestPair(pdfs: List<PdfDoc>, requireTwoPages: Boolean): List<PdfDoc> {
+        val passesPagePolicy: (PdfDoc) -> Boolean = { d ->
+            !requireTwoPages || (d.readOk && d.pages == 2)
         }
-        val pairs = eligible.filter { isPersianName(it.name) && !isEnglishName(it.name) }.flatMap { fa ->
-            eligible.filter { en ->
-                en.uri != fa.uri && isEnglishName(en.name) && !isPersianName(en.name) &&
-                    pairKey(en.name) == pairKey(fa.name)
-            }.map { en -> fa to en }
+        val base = pdfs.filter {
+            isPdfExtension(it.name) && !isFullName(it.name) && passesPagePolicy(it)
         }
-        val best = pairs.maxByOrNull {
-            minOf(effectiveRecency(it.first), effectiveRecency(it.second))
-        } ?: return emptyList()
-        return listOf(best.first, best.second)
+
+        // A Persian/English couple is compatible when it shares the filename family
+        // (identical stem apart from language tokens), or when any dates embedded in
+        // the two names agree (minute-level drift is fine, different scan days are
+        // not, so a fresh _fa can never pair with last week's English file).
+        fun compatible(fa: PdfDoc, en: PdfDoc): Boolean {
+            if (fa.uri == en.uri) return false
+            if (pairKey(fa.name) == pairKey(en.name)) return true
+            val faDate = familyDate(fa.name)
+            val enDate = familyDate(en.name)
+            return faDate == null || enDate == null || faDate == enDate
+        }
+
+        fun bestPair(candidates: List<PdfDoc>): List<PdfDoc> {
+            val faFiles = candidates.filter { languageOf(it.name) == "fa" }
+            val enFiles = candidates.filter { languageOf(it.name) == "en" }
+            return faFiles.flatMap { fa ->
+                enFiles.filter { en -> compatible(fa, en) }.map { en -> fa to en }
+            }.maxByOrNull {
+                minOf(effectiveRecency(it.first), effectiveRecency(it.second))
+            }?.let { listOf(it.first, it.second) } ?: emptyList()
+        }
+
+        // Tier 1: trial-marked pair (same family or same-day drift).
+        bestPair(base.filter { isTrialName(it.name) }).takeIf { it.isNotEmpty() }?.let { return it }
+        // Tier 2: explicit language signals without trial markers.
+        return bestPair(base)
     }
 
-    /** Selects only a readable, matching two-page Persian/English trial pair. */
-    fun selectTrialPair(pdfs: List<PdfDoc>): List<PdfDoc> {
-        val eligible = pdfs.filter {
-            it.readOk && it.pages == 2 && isTrialName(it.name) &&
-                !isFullName(it.name) && it.name.trim().lowercase().endsWith(".pdf")
-        }
-        val pairs = eligible.filter { isPersianName(it.name) && !isEnglishName(it.name) }.flatMap { fa ->
-            eligible.filter { en ->
-                en.uri != fa.uri && isEnglishName(en.name) && !isPersianName(en.name) &&
-                    pairKey(en.name) == pairKey(fa.name)
-            }.map { en -> fa to en }
-        }
-        val selected = pairs.maxByOrNull {
-            minOf(effectiveRecency(it.first), effectiveRecency(it.second))
-        } ?: return emptyList()
-        return listOf(selected.first, selected.second)
+    /** Leading `yyyy-mm-dd` of a filename, or null when the name carries no date. */
+    private fun familyDate(name: String): String? {
+        val m = filenameDateRegex.find(name.trim()) ?: return null
+        return m.groupValues[1] + "-" + m.groupValues[2] + "-" + m.groupValues[3]
     }
 
     /** Compatibility alias; never falls back to arbitrary recent PDFs. */

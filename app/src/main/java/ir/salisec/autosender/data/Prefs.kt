@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-const val YOU_SEARCH_ENDPOINT = "https://ydc-index.io/v1/search"
+// You.com moved the Search API to https://api.ydc-index.io/search (the old
+// https://ydc-index.io/v1/search host stopped accepting requests). Stored values
+// are migrated by [Prefs.migrateYouEndpoint] so existing installs keep working.
+const val YOU_SEARCH_ENDPOINT = "https://api.ydc-index.io/search"
 const val HCNS_CHAT_ENDPOINT = "https://api.hcnsec.cn/v1/chat/completions"
 
 /** All app settings + secrets, encrypted at rest (AES, device-bound). */
@@ -47,6 +50,10 @@ data class Settings(
     val youEndpoint: String = YOU_SEARCH_ENDPOINT,
     val youCount: Int = 6,
     val youVerified: Boolean = false,
+    // opt-in network compatibility for VPN/proxy environments: also trust user-installed
+    // CA certificates (many Iranian VPN/proxy setups terminate TLS with such a cert).
+    // Default remains off: only system CAs are trusted.
+    val trustUserCas: Boolean = false,
     // sending: BREVO_API or SMTP
     val sendMode: String = "BREVO_API",
     val brevoKey: String = "",
@@ -174,6 +181,23 @@ data class Settings(
         !accountSetupDone && !hasOutgoingConfigured() && !hasIncomingConfigured()
 }
 
+/** Pure endpoint migration for the You.com Search API (JVM-testable).
+ *  Retired hosts (verified 2026-12: they answer 402/403 without serving the API)
+ *  are mapped to the live endpoint; user-custom endpoints are kept as-is. */
+internal fun migrateYouEndpointValue(v: String?): String {
+    var value = v?.trim().orEmpty()
+    if (value.isBlank()) return YOU_SEARCH_ENDPOINT
+    if (!value.startsWith("http://", ignoreCase = true) && !value.startsWith("https://", ignoreCase = true)) {
+        value = "https://$value"
+    }
+    return when {
+        value.contains("ydc-index.io") -> YOU_SEARCH_ENDPOINT
+        value.contains("api.youdotcom.ai") -> YOU_SEARCH_ENDPOINT
+        value.contains("api.you.com") -> YOU_SEARCH_ENDPOINT
+        else -> value
+    }
+}
+
 class Prefs(context: Context) {
     private val sp: SharedPreferences = createSecurePrefs(context.applicationContext)
 
@@ -251,6 +275,7 @@ class Prefs(context: Context) {
         youEndpoint = migrateYouEndpoint(sp.getString("youEndpoint", YOU_SEARCH_ENDPOINT)),
         youCount = sp.getInt("youCount", 6).coerceIn(1, 10),
         youVerified = sp.getBoolean("youVerified", false),
+        trustUserCas = sp.getBoolean("trustUserCas", false),
         sendMode = sp.getString("sendMode", "BREVO_API")!!,
         brevoKey = sp.getString("brevoKey", "")!!,
         smtpHost = sp.getString("smtpHost", "")!!,
@@ -306,6 +331,7 @@ class Prefs(context: Context) {
             .putString("youEndpoint", migrateYouEndpoint(s.youEndpoint))
             .putInt("youCount", s.youCount.coerceIn(1, 10))
             .putBoolean("youVerified", s.youVerified)
+            .putBoolean("trustUserCas", s.trustUserCas)
             .putString("sendMode", s.sendMode)
             .putString("brevoKey", s.brevoKey.trim())
             .putString("smtpHost", s.smtpHost.trim())
@@ -393,18 +419,7 @@ class Prefs(context: Context) {
         }
     }
 
-    internal fun migrateYouEndpoint(v: String?): String {
-        var value = v?.trim().orEmpty()
-        if (value.isBlank()) return YOU_SEARCH_ENDPOINT
-        if (!value.startsWith("http://", ignoreCase = true) && !value.startsWith("https://", ignoreCase = true)) {
-            value = "https://$value"
-        }
-        return when {
-            value.contains("api.youdotcom.ai") -> YOU_SEARCH_ENDPOINT
-            value.contains("api.ydc-index.io") -> YOU_SEARCH_ENDPOINT
-            else -> value
-        }
-    }
+    internal fun migrateYouEndpoint(v: String?): String = migrateYouEndpointValue(v)
 
     /** Opt-out list: never send to a suppressed email or domain. */
     fun suppressedSet(): Set<String> = sp.getString("suppressed", "")!!

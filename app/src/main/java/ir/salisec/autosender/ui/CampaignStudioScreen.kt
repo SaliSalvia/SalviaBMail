@@ -1,6 +1,7 @@
 package ir.salisec.autosender.ui
 
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
@@ -101,6 +102,7 @@ import ir.salisec.autosender.data.MessageEntity
 import ir.salisec.autosender.data.Prefs
 import ir.salisec.autosender.data.ReportBundle
 import ir.salisec.autosender.data.ReportReader
+import ir.salisec.autosender.data.SitestIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -267,9 +269,34 @@ fun CampaignStudioScreen(
                     return@launch
                 }
                 val result = withContext(Dispatchers.IO) {
-                    val subfolders = ReportReader.indexSubfolders(root)
-                    val resolvedFolders = contacts.associate { c ->
+                    val subfolders = ReportReader.indexSubfolders(context, root)
+                    var resolvedFolders = contacts.associate { c ->
                         c.email to ReportReader.findFolderInIndex(subfolders, c.domain, c.email)
+                    }
+                    // v3.1.0: when the direct index found nothing for at least one contact,
+                    // index every folder that really contains PDFs (up to 3 levels deep) ONCE
+                    // and retry the match on it. This recovers a wrongly picked root (e.g. one
+                    // level above/below sitest) and per-customer nesting without rescanning
+                    // the whole tree per contact.
+                    if (subfolders.isEmpty() || resolvedFolders.values.any { it == null }) {
+                        val deepIndex = SitestIndex.deepSiteFolders(context, root)
+                        val extra = deepIndex.filterNot { df ->
+                            subfolders.any { it.uri.toString() == df.uri.toString() }
+                        }
+                        if (extra.isNotEmpty()) {
+                            resolvedFolders = resolvedFolders.mapValues { (email, folder) ->
+                                folder ?: contacts.firstOrNull { it.email == email }?.let { c ->
+                                    ReportReader.findFolderInIndex(extra, c.domain, c.email)
+                                }
+                            }
+                        }
+                    }
+                    if (subfolders.isEmpty() && resolvedFolders.values.all { it == null }) {
+                        throw SitestEmptyException(
+                            "هیچ پوشه سایت‌ای در پوشه انتخاب‌شده پیدا نشد. " +
+                                "خودِ پوشه sitest را در تنظیمات دوباره انتخاب کنید. " +
+                                "اگر انتخابگر فایل MIUI استفاده می‌کنید، در پنجره انتخاب، از منوی سه‌نقطه «نمایش ریشه‌ها/Show roots» را بزنید و پوشه را از حافظه داخلی (Internal storage) انتخاب کنید."
+                        )
                     }
                     val uniqueFolderTargets = resolvedFolders.values
                         .filterNotNull()
@@ -315,12 +342,14 @@ fun CampaignStudioScreen(
                 app.session.selected.value = if (preserved.isNotEmpty()) preserved else readyKeys
                 val completedScanFingerprint = withContext(Dispatchers.IO) {
                     val latestRoot = DocumentFile.fromTreeUri(context, Uri.parse(sitestUri))
-                    latestRoot?.let { folderScanFingerprint(it, contactsSignatureForScan(contacts), sitestUri) }.orEmpty()
+                    latestRoot?.let { folderScanFingerprint(context, it, contactsSignatureForScan(contacts), sitestUri) }.orEmpty()
                 }
                 app.session.lastScanSignature = completedScanFingerprint
                 app.session.lastScanSitestUri = sitestUri
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SitestEmptyException) {
+                scanError = e.message ?: "هیچ پوشه سایت‌ای پیدا نشد؛ پوشه sitest را دوباره انتخاب کنید."
             } catch (e: SecurityException) {
                 scanError = "مجوز دسترسی به پوشه sitest منقضی شده؛ لطفاً دوباره انتخاب کنید."
             } catch (e: Exception) {
@@ -336,7 +365,7 @@ fun CampaignStudioScreen(
         if (contacts.isNotEmpty() && sitestUri.isNotBlank()) {
             val currentFolderFingerprint = withContext(Dispatchers.IO) {
                 val root = DocumentFile.fromTreeUri(context, Uri.parse(sitestUri))
-                if (root == null || !root.canRead()) "" else folderScanFingerprint(root, contactsSignature, sitestUri)
+                if (root == null || !root.canRead()) "" else folderScanFingerprint(context, root, contactsSignature, sitestUri)
             }
             if (currentFolderFingerprint.isNotBlank() &&
                 app.session.lastScanSignature == currentFolderFingerprint &&
@@ -1801,12 +1830,16 @@ private fun QuickTemplatesDialog(
 }
 
 
+/** Scan found no site folder at all; message is a ready-to-show Persian user hint. */
+private class SitestEmptyException(message: String) : Exception(message)
+
 /**
  * Stable scan cache key over all contact inputs and the live SAF folder tree.
  * File name, size and modified time are included so replacing/updating a PDF or
  * sidecar in the same folder URI invalidates cached report matches.
  */
 private fun folderScanFingerprint(
+    context: Context,
     root: DocumentFile,
     contactsSignature: String,
     sitestUri: String
@@ -1814,19 +1847,23 @@ private fun folderScanFingerprint(
     val canonical = buildString {
         append("sitest=").append(sitestUri).append('\n')
         append("contacts=").append(contactsSignature).append('\n')
-        val folders = runCatching { root.listFiles().filter { it.isDirectory } }
+        // v3.1.0: hardened listing — a picker reporting null MIME types used to make
+        // this fingerprint silently empty (and the auto-rescan logic misbehave).
+        val folders = runCatching { SitestIndex.subfoldersIn(context, root) }
             .getOrElse { return "" }
             .sortedBy { it.uri.toString() }
         folders.forEach { folder ->
             append("folder|").append(folder.name.orEmpty()).append('|')
                 .append(folder.uri).append('|').append(folder.lastModified()).append('\n')
             val relevantFiles = runCatching {
-                folder.listFiles().filter { file ->
-                    file.isFile && (
-                        file.name?.endsWith(".pdf", ignoreCase = true) == true ||
-                            file.name?.endsWith(".json", ignoreCase = true) == true
-                        )
-                }
+                SitestIndex.listChildren(context, folder)
+                    .filter { ch ->
+                        !ch.isDirectory && (
+                            SitestIndex.isPdfName(ch.name) ||
+                                SitestIndex.isJsonName(ch.name)
+                            )
+                    }
+                    .map { it.doc }
             }.getOrElse { return "" }.sortedBy { it.uri.toString() }
             relevantFiles.forEach { file ->
                 append("file|").append(file.name.orEmpty()).append('|')

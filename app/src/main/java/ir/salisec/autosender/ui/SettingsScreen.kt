@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +46,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.documentfile.provider.DocumentFile
 import ir.salisec.autosender.App
 import ir.salisec.autosender.R
 import ir.salisec.autosender.ai.withProbe
@@ -56,6 +57,7 @@ import ir.salisec.autosender.data.ProviderConfig
 import ir.salisec.autosender.data.newProviderId
 import ir.salisec.autosender.data.ReportReader
 import ir.salisec.autosender.mail.EmailAutoconfig
+import ir.salisec.autosender.net.NetworkCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +139,17 @@ fun SettingsScreen(
 
     var folderCountText by remember { mutableStateOf("") }
 
+    // v3.1.0: diagnose an already-picked sitest folder once when settings opens,
+    // so the user sees folder/PDF counts (or the exact reason nothing is found)
+    // without having to re-pick the folder first.
+    LaunchedEffect(s.sitestFolderUri) {
+        if (s.sitestFolderUri.isNotBlank() && folderCountText.isBlank()) {
+            folderCountText = withContext(Dispatchers.IO) {
+                ReportReader.describeSitest(context, Uri.parse(s.sitestFolderUri))
+            }
+        }
+    }
+
     var k9Notice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val k9Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -187,11 +200,10 @@ fun SettingsScreen(
             app.prefs.save(updated)
             saved = true
             scope.launch {
-                val count = withContext(Dispatchers.IO) {
-                    val doc = DocumentFile.fromTreeUri(context, uri)
-                    if (doc != null) ReportReader.indexSubfolders(doc).size else 0
+                // v3.1.0: real health summary — folder AND PDF counts, with actionable hints
+                folderCountText = withContext(Dispatchers.IO) {
+                    ReportReader.describeSitest(context, uri)
                 }
-                folderCountText = "$count پوشه دامنه شناسایی شد"
             }
         }
     }
@@ -686,7 +698,14 @@ fun SettingsScreen(
             badgeColor = if (s.sitestFolderUri.isNotBlank()) GreenOk else OrangeWarn
         ) {
             SubTitle("مسیر مورد انتظار: Internal storage > sitest > [domain] > 2 PDFs. یک‌بار پوشه sitest را انتخاب کنید تا برای همیشه ذخیره بماند.")
-            if (folderCountText.isNotBlank()) Chip(folderCountText, GreenOk)
+            if (folderCountText.isNotBlank()) {
+                // v3.1.0: the sitest summary now diagnoses problems, so colour matches severity
+                val ok = folderCountText.contains("✓")
+                val fatal = folderCountText.contains("هیچ زیرپوشه‌ای") ||
+                    folderCountText.contains("معتبر نیست") ||
+                    folderCountText.contains("در دسترس نیست")
+                Chip(folderCountText, if (ok) GreenOk else if (fatal) RedErr else OrangeWarn)
+            }
             OutlinedButton(
                 onClick = {
                     val initUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -954,6 +973,28 @@ fun SettingsScreen(
             LabeledField("لیست عدم ارسال (با کاما جدا کنید)", s.suppressed, multiline = true) {
                 s = s.copy(suppressed = it); saved = false
             }
+        }
+
+        // 7. Network compatibility (VPN / TLS-intercepting proxies)
+        Section(
+            header = "۷. حالت سازگاری شبکه (VPN / پروکسی)",
+            icon = Icons.Default.VpnKey,
+            badge = if (s.trustUserCas) "فعال" else "خاموش (پیش‌فرض امن)",
+            badgeColor = if (s.trustUserCas) OrangeWarn else MaterialTheme.colorScheme.primary
+        ) {
+            SubTitle("اگر همهٔ APIها همزمان خطای SSL/TLS می‌دهند، احتمالاً VPN یا پروکسی شما ارتباط را با گواهی کاربر قطع می‌کند. با فعال‌کردن این حالت، برنامه به گواهی‌های نصب‌شدهٔ کاربر هم اعتماد می‌کند.")
+            FilterChip(
+                selected = s.trustUserCas,
+                onClick = {
+                    val next = s.copy(trustUserCas = !s.trustUserCas)
+                    app.prefs.save(next)
+                    NetworkCompat.enabled = next.trustUserCas
+                    s = next
+                    saved = true
+                },
+                label = { Text("اعتماد به گواهی‌های نصب‌شدهٔ کاربر (برای VPN/پروکسی فیلترشکن)") }
+            )
+            SubTitle("این حالت امنیت اتصال را کمی کاهش می‌دهد (یک گواهی نصب‌شده توسط هر کسی با دسترسی به گوشی می‌تواند ترافیک را ببیند). فقط در صورت خطای SSL روی همهٔ سرویس‌ها فعالش کنید. سرویس‌های دیگر برنامه (You.com، Brevo، IMAP/SMTP) هم از همین تنظیم پیروی می‌کنند.")
         }
 
         BigButton(

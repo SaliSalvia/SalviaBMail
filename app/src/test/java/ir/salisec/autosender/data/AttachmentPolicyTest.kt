@@ -68,9 +68,12 @@ class AttachmentPolicyTest {
     }
 
     @Test
-    fun requiresMatchingFilenameFamilyAndBothLanguages() {
-        val unrelatedEn = newestEn.copy(name = "2026-11-13_13-06_trial.pdf")
-        assertFalse(AttachmentPolicy.isValidTrialPair(listOf(newestFa.name, unrelatedEn.name)))
+    fun requiresBothLanguagesButDifferentStemsAreAcceptedNow() {
+        // v3.1: stems may drift (the Persian and English trials are often saved a
+        // minute apart); the send-time name guard accepts any fa+en non-full PDF pair.
+        // Scan-time selection still refuses cross-day pairs (see AttachmentPolicySmartPairTest).
+        val driftedEn = newestEn.copy(name = "2026-11-14_13-07_trial_en.pdf")
+        assertTrue(AttachmentPolicy.isValidTrialPair(listOf(newestFa.name, driftedEn.name)))
         assertTrue(AttachmentPolicy.isValidTrialPair(listOf(newestFa.name, newestEn.name)))
         val ambiguous = newestFa.copy(name = "2026-11-14_13-06_trial_fa_en.pdf")
         assertFalse(AttachmentPolicy.isValidTrialPair(listOf(ambiguous.name, newestEn.name)))

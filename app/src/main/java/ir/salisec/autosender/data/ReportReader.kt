@@ -17,20 +17,55 @@ import java.io.InputStream
  *  matched Persian/English trial pair) so older reports never leak into AI analysis. */
 object ReportReader {
 
-    private val freeEmailDomains = setOf(
-        "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "outlook.com",
-        "hotmail.com", "live.com", "icloud.com", "me.com", "proton.me", "protonmail.com",
-        "mail.ru", "yandex.com", "yandex.ru", "aol.com", "zoho.com"
-    )
+    private val freeEmailDomains = FolderMatcher.freeEmailDomains
 
     /** Suggested initial URI for OpenDocumentTree so the picker opens straight to /sitest. */
     fun initialSitestTreeUri(): Uri =
         Uri.parse("content://com.android.externalstorage.documents/document/primary%3Asitest")
 
-    fun indexSubfolders(root: DocumentFile): List<DocumentFile> = try {
-        root.listFiles().filter { it.isDirectory }
-    } catch (e: Exception) {
-        emptyList()
+    /**
+     * Direct site subfolders of [root]. v3.1.0: classification never trusts
+     * DocumentFile.isDirectory() alone — pickers like MIUI's file explorer report a
+     * null MIME type for children, which makes isDirectory()/isFile() BOTH return false
+     * and every folder/PDF invisible. When the picked folder itself directly contains
+     * PDFs it is treated as a single site folder (the user picked a domain folder
+     * instead of sitest itself).
+     */
+    fun indexSubfolders(context: Context, root: DocumentFile): List<DocumentFile> {
+        val subs = SitestIndex.subfoldersIn(context, root)
+        if (subs.isNotEmpty()) return subs
+        return if (SitestIndex.pdfsIn(context, root).isNotEmpty()) listOf(root) else emptyList()
+    }
+
+    /** Human-readable health summary of the picked sitest folder (settings screen). */
+    fun describeSitest(context: Context, treeUri: Uri): String {
+        return try {
+            val root = DocumentFile.fromTreeUri(context, treeUri)
+                ?: return "پوشه در دسترس نیست؛ از تنظیمات دوباره انتخاب کنید."
+            if (!root.canRead()) return "دسترسی خواندن پوشه معتبر نیست؛ از تنظیمات دوباره انتخاب کنید."
+            val children = SitestIndex.listChildren(context, root)
+            val directSubs = children.filter { it.isDirectory }.map { it.doc }
+            val rootPdfs = children.count { !it.isDirectory && SitestIndex.isPdfName(it.name) }
+            val folders = directSubs.ifEmpty { if (rootPdfs > 0) listOf(root) else emptyList() }
+            if (folders.isEmpty()) {
+                return "هیچ زیرپوشه‌ای پیدا نشد. مطمئن شوید خودِ پوشه sitest را انتخاب کرده‌اید (نه یک سطح بالاتر یا پایین‌تر) و پوشه‌های سایت داخل آن قرار دارند."
+            }
+            var pdfCount = 0
+            var scanned = 0
+            for (f in folders.take(60)) {
+                scanned++
+                pdfCount += SitestIndex.pdfsIn(context, f).size
+            }
+            when {
+                directSubs.isEmpty() && rootPdfs > 0 ->
+                    "خودِ این پوشه یک پوشه سایت است: $rootPdfs فایل PDF مستقیم پیدا شد ✓"
+                pdfCount == 0 ->
+                    "${folders.size} زیرپوشه پیدا شد اما هیچ PDF‌ای داخل آن‌ها نیست؛ نام پوشه‌ها و فایل‌ها را بررسی کنید."
+                else -> "${folders.size} پوشه سایت و $pdfCount فایل PDF (بررسی‌شده در $scanned پوشه) شناسایی شد ✓"
+            }
+        } catch (e: Exception) {
+            "بررسی پوشه ناموفق بود: " + (e.message?.take(100) ?: "")
+        }
     }
 
     fun folderCandidates(domain: String, email: String = ""): List<String> {
@@ -69,8 +104,29 @@ object ReportReader {
         return out.toList()
     }
 
-    fun findFolder(root: DocumentFile, domain: String, email: String = ""): DocumentFile? =
-        findFolderInIndex(indexSubfolders(root), domain, email)
+    /**
+     * Finds the site folder for [domain] under [root]. v3.1.0: if the direct index has
+     * no match, every folder that really contains PDFs (up to 3 levels deep) is searched
+     * once and matched via [FolderMatcher], so a wrongly picked root (one level above or
+     * below sitest, or a single domain folder) still resolves every contact.
+     */
+    fun findFolder(
+        context: Context,
+        root: DocumentFile,
+        domain: String,
+        email: String = ""
+    ): DocumentFile? {
+        val direct = indexSubfolders(context, root)
+        findFolderInIndex(direct, domain, email)?.let { return it }
+        val deep = SitestIndex.deepSiteFolders(context, root)
+            .filterNot { df -> direct.any { it.uri.toString() == df.uri.toString() } }
+        if (deep.isEmpty()) return null
+        val byNameKey = deep.groupBy { it.name?.trim()?.lowercase().orEmpty() }
+        FolderMatcher.findFolderName(deep.mapNotNull { it.name }, domain, email)
+            ?.trim()?.lowercase()
+            ?.let { key -> byNameKey[key]?.firstOrNull()?.let { return it } }
+        return null
+    }
 
     fun findFolderInIndex(
         subfolders: List<DocumentFile>,
@@ -78,6 +134,15 @@ object ReportReader {
         email: String = ""
     ): DocumentFile? {
         if (subfolders.isEmpty()) return null
+        // v3.1 smart pass: separator/Unicode/decoration-insensitive matching, so folders
+        // like "numberland-ir", "numberland.ir (2)", "2026 numberland.ir" or
+        // "mail.example.ir" match the contact domain. The legacy exact/prefix/substring
+        // ladder below stays as a fallback when the smart pass has no hit.
+        val byNameKey = subfolders.groupBy { it.name?.trim()?.lowercase().orEmpty() }
+        FolderMatcher.findFolderName(subfolders.mapNotNull { it.name }, domain, email)
+            ?.trim()?.lowercase()
+            ?.let { key -> byNameKey[key]?.firstOrNull()?.let { return it } }
+
         val byName = subfolders.associateBy { it.name?.trim()?.lowercase().orEmpty() }
         val candidates = folderCandidates(domain, email)
 
@@ -108,12 +173,15 @@ object ReportReader {
     }
 
     /** Lists all PDFs in [folder] sorted NEWEST FIRST by filename timestamp / lastModified. */
-    fun pdfsIn(folder: DocumentFile): List<DocumentFile> =
-        pdfsFrom(folder.listFiles())
+    fun pdfsIn(context: Context, folder: DocumentFile): List<DocumentFile> =
+        pdfsFrom(SitestIndex.pdfsIn(context, folder).toTypedArray())
 
     private fun pdfsFrom(files: Array<DocumentFile>): List<DocumentFile> =
+        // v3.1.0: never require isFile() — pickers reporting a null MIME type make
+        // DocumentFile.isFile() false for perfectly readable PDFs. isPdfFile() itself
+        // accepts name-OR-MIME evidence.
         files
-            .filter { it.isFile && it.name?.lowercase()?.endsWith(".pdf") == true }
+            .filter { isPdfFile(it) }
             .sortedWith(
                 compareByDescending<DocumentFile> {
                     maxOf(
@@ -130,8 +198,20 @@ object ReportReader {
                     .thenBy { it.name?.lowercase().orEmpty() }
             )
 
-    fun jsonIn(folder: DocumentFile): DocumentFile? =
-        folder.listFiles().firstOrNull { it.isFile && it.name?.lowercase()?.endsWith(".json") == true }
+    /**
+     * A file is treated as a PDF when its name ends in `.pdf` (any case, ignoring
+     * trailing spaces) OR the SAF provider reports a PDF MIME type — some file
+     * managers/scanners save report files without the extension.
+     */
+    internal fun isPdfFile(f: DocumentFile): Boolean {
+        val name = f.name?.trim().orEmpty().lowercase()
+        if (name.endsWith(".pdf")) return true
+        val type = try { f.type?.trim()?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        return type.contains("pdf")
+    }
+
+    fun jsonIn(context: Context, folder: DocumentFile): DocumentFile? =
+        SitestIndex.jsonIn(context, folder)
 
     internal const val MAX_PDFS_FOR_AI = 2
     internal const val MAX_SIDECAR_BYTES = 256 * 1024
@@ -147,9 +227,15 @@ object ReportReader {
     ): ReportBundle {
         val warnings = mutableListOf<String>()
         val docs = mutableListOf<PdfDoc>()
-        val children = try { folder.listFiles() } catch (_: Exception) { emptyArray() }
+        // v3.1.0: one hardened listing; children are classified by NAME (and MIME only as
+        // fallback evidence), not by isFile()/isDirectory(), which both return false when
+        // a picker (MIUI file explorer & co.) reports a null MIME type.
+        val children = SitestIndex.listChildren(context, folder)
+        val pdfChildren = children
+            .filter { !it.isDirectory && SitestIndex.isPdfName(it.name) }
+            .map { it.doc }
 
-        val sidecar = children.firstOrNull { it.isFile && it.name?.lowercase()?.endsWith(".json") == true }?.let { f ->
+        val sidecar = children.firstOrNull { !it.isDirectory && SitestIndex.isJsonName(it.name) }?.doc?.let { f ->
             try {
                 context.contentResolver.openInputStream(f.uri)?.use { input ->
                     readBoundedText(input, MAX_SIDECAR_BYTES)
@@ -160,7 +246,7 @@ object ReportReader {
             }
         }
 
-        val allPdfFiles = pdfsFrom(children)
+        val allPdfFiles = pdfsFrom(pdfChildren.toTypedArray())
         val metadata = allPdfFiles.map { file ->
             PdfDoc(
                 name = file.name ?: "report.pdf",
@@ -263,7 +349,24 @@ object ReportReader {
             warnings.add("از ${allPdfFiles.size} فایل PDF در پوشه، فقط ۲ نسخه جدیدترین برای تحلیل هوش مصنوعی خوانده شد")
         }
         if (selected.isEmpty() && allPdfFiles.isNotEmpty()) {
-            warnings.add("جفت معتبر فارسی/انگلیسی trial با دقیقاً دو صفحه و قابلیت خواندن پیدا نشد؛ هیچ PDFای پیوست نخواهد شد")
+            // Actionable diagnosis: say WHY no pair could be attached, per file.
+            val reasons = allPdfFiles.take(6).mapNotNull { f ->
+                val n = f.name ?: return@mapNotNull null
+                val doc = docs.firstOrNull { it.uri == f.uri.toString() }
+                when {
+                    AttachmentPolicy.isFullName(n) -> null // full reports are ignored on purpose
+                    !AttachmentPolicy.isTrialName(n) &&
+                        AttachmentPolicy.languageOf(n) == null -> "«$n» (بدون نشانگر زبان)"
+                    doc == null || !doc.readOk -> "«$n» (خوانده نشد)"
+                    doc.pages != null && doc.pages != 2 -> "«$n» (${doc.pages} صفحه)"
+                    else -> null
+                }
+            }
+            val diagnosis = if (reasons.isEmpty()) "" else " — دلایل: " + reasons.joinToString("، ")
+            warnings.add(
+                "جفت PDF دوزبانهٔ دوصفحه‌ای برای پیوست پیدا نشد$diagnosis. " +
+                    "نام‌گذاری درست: یک فایل «..._trial_fa.pdf» و یک «..._trial_en.pdf» با دقیقاً ۲ صفحه"
+            )
         }
 
         return ReportBundle(

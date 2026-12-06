@@ -17,8 +17,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class ModelProbeResult(
     val selectedModel: String,
@@ -61,6 +65,43 @@ private class ProbeOutcome(
     val daily: Boolean = false,
     val message: String = ""
 )
+
+/**
+ * Persian, actionable diagnosis of a failed provider network exchange. Shared by
+ * the probe ("سنجش API") and the generation pipeline so users see WHY a provider
+ * fails (TLS interception, DNS block, timeout, quota, geo/IP block) instead of a
+ * bare technical exception.
+ */
+internal fun friendlyNetworkError(provider: AiProvider, e: Throwable): String {
+    val message = e.message.orEmpty()
+    return when {
+        e is SSLException || message.contains("SSL", true) || message.contains("handshake", true) ->
+            "ارتباط TLS با ${provider.title} برقرار نشد. تاریخ و ساعت گوشی را درست کنید؛ اگر VPN/پروکسی وسط ارتباط است، «حالت سازگاری شبکه» را در تنظیمات فعال کنید یا نود VPN را عوض کنید."
+        e is UnknownHostException || message.contains("resolve host", true) || message.contains("Unable to resolve", true) ->
+            "دامنه ${provider.title} قابل شناسایی نشد (خطای DNS). اینترنت گوشی را چک کنید؛ اگر فقط همین سرویس خطا می‌دهد، احتمالاً دامنه برای IP شما مسدود است — با VPN روشن امتحان کنید."
+        e is SocketTimeoutException || e is ConnectException || e is IOException ->
+            "اتصال به ${provider.title} برقرار نشد؛ اینترنت/VPN/پروکسی را بررسی کنید (${message.take(80)})"
+        else -> message.take(220).ifBlank { "خطای نامشخص در ارتباط با ${provider.title}" }
+    }
+}
+
+/** HTTP-status-level diagnosis (see [friendlyNetworkError] for I/O-level errors).
+ *  Every message embeds "HTTP <code>" — callers (e.g. [AiClient.shouldSkipProviderForHttpError])
+ *  match on that token. */
+internal fun friendlyHttpError(provider: AiProvider, code: Int, body: String): String {
+    val l = body.lowercase()
+    return when {
+        code == 401 -> "کلید API ${provider.title} نامعتبر یا باطل شده است (HTTP 401)؛ کلید جدید بسازید و دوباره وارد کنید."
+        code == 402 -> "اعتبار حساب ${provider.title} کافی نیست (HTTP 402)؛ حساب را شارژ کنید."
+        code == 403 && (l.contains("location") || l.contains("country") || l.contains("region") ||
+            l.contains("blocked") || l.contains("forbidden") || l.trim().isEmpty()) ->
+            "${provider.title} دسترسی از IP فعلی شما را نمی‌پذیرد (HTTP 403؛ تحریم یا مسدودسازی IP ایران/سرور VPN). نود VPN را تغییر دهید، VPN را خاموش/روشن کنید یا از پرووایدر دیگری استفاده کنید."
+        code == 403 -> "دسترسی رد شد (HTTP 403)؛ کلید ممکن است اجازهٔ این مدل را نداشته باشد. ${body.take(120)}"
+        code == 429 -> "محدودیت تعداد درخواست‌ها فعال است (HTTP 429)؛ چند لحظه بعد دوباره امتحان کنید."
+        code in 500..599 -> "سرویس ${provider.title} موقتاً دچار مشکل است (HTTP $code)؛ بعداً دوباره امتحان کنید یا پرووایدر جایگزین را فعال کنید."
+        else -> "${provider.title} خطای HTTP $code داد: ${body.take(160)}"
+    }
+}
 
 /** A provider said its (free-tier) quota for this model is used up; never retried on the same model. */
 class AiQuotaException(message: String, val provider: AiProvider, val model: String) : RuntimeException(message)
@@ -176,30 +217,75 @@ class AiClient(private val client: OkHttpClient) {
             val reqBuilder = Request.Builder()
                 .url(modelsUrl)
                 .applyProviderHeaders(provider, cfg)
-            val rawModels = client.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
-                .callTimeout(30, TimeUnit.SECONDS)
-                .build()
-                .newCall(reqBuilder.get().build()).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val reason = if (resp.code == 401 || resp.code == 403) {
-                            "کلید API ${provider.title} نامعتبر است یا دسترسی ندارد"
-                        } else {
-                            "خطا در دریافت لیست مدل‌ها"
+
+            // v3.1.0: discovery is best-effort. A broken/absent /models endpoint used to
+            // fail the WHOLE provider even when chat/completions still answered with the
+            // stored model (common on OpenAI-compatible relays). On any discovery failure
+            // the stored (or fallback) model is now rescued with a direct probe.
+            var rawModels = ""
+            var modelsFailure: String? = null
+            try {
+                rawModels = client.newBuilder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(25, TimeUnit.SECONDS)
+                    .callTimeout(30, TimeUnit.SECONDS)
+                    .build()
+                    .newCall(reqBuilder.get().build()).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw RuntimeException(friendlyHttpError(provider, resp.code, body))
                         }
-                        return@withContext Result.failure(
-                            RuntimeException("$reason (HTTP ${resp.code}): ${body.take(160)}")
+                        body
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                modelsFailure = friendlyNetworkError(provider, e)
+            } catch (e: Exception) {
+                modelsFailure = e.message?.take(200) ?: "خطا در دریافت لیست مدل‌ها"
+            }
+
+            var ranked = if (modelsFailure == null) rankModels(parseModelList(provider, rawModels)) else emptyList()
+            if (modelsFailure == null && ranked.isEmpty()) {
+                modelsFailure = if (provider == AiProvider.OPENROUTER) {
+                    "هیچ مدل رایگان (:free) فعالی در این کلید پیدا نشد"
+                } else {
+                    "هیچ مدل متنی فعالی در این کلید پیدا نشد"
+                }
+            }
+
+            if (modelsFailure != null && ranked.isEmpty()) {
+                // Rescue path: probe the stored (or fallback) model directly on
+                // chat/completions; a relay can have a broken /models and a healthy chat API.
+                val direct = cfg.model.trim().ifBlank { provider.fallbackModel }
+                if (direct.isNotBlank()) {
+                    val t0 = System.currentTimeMillis()
+                    val out = probeSingleModel(provider, cfg, endpoint, direct)
+                    if (out.ok) {
+                        return@withContext Result.success(
+                            ModelProbeResult(
+                                selectedModel = direct,
+                                reviewModel = direct,
+                                availableModels = listOf(direct),
+                                latencyMs = System.currentTimeMillis() - t0,
+                                probedCandidates = listOf(direct),
+                                provider = provider.id,
+                                verified = true
+                            )
                         )
                     }
-                    body
+                    if (out.code == 401 || out.code == 403) {
+                        return@withContext Result.failure(
+                            RuntimeException(
+                                friendlyHttpError(provider, out.code, out.message) +
+                                    " (مدل: $direct)"
+                            )
+                        )
+                    }
+                    modelsFailure = "مدل ذخیره‌شده «$direct» هم پاسخ نداد: " +
+                        (out.message.take(100).ifBlank { friendlyHttpError(provider, out.code, out.message) })
                 }
-
-            val ranked = rankModels(parseModelList(provider, rawModels))
-            if (ranked.isEmpty()) {
-                val what = if (provider == AiProvider.OPENROUTER) "هیچ مدل رایگان (:free) فعالی" else "هیچ مدل متنی فعالی"
-                return@withContext Result.failure(RuntimeException("$what در این کلید پیدا نشد"))
+                return@withContext Result.failure(RuntimeException(modelsFailure))
             }
 
             // Probe the top candidates so the strongest model that really answers (and has quota) wins
@@ -232,7 +318,8 @@ class AiClient(private val client: OkHttpClient) {
                 if (last != null && (last.code == 401 || last.code == 403)) {
                     return@withContext Result.failure(
                         RuntimeException(
-                            "کلید API ${provider.title} نامعتبر است یا اجازه دسترسی ندارد (HTTP ${last.code}): ${last.message.take(120)}"
+                            friendlyHttpError(provider, last.code, last.message) +
+                                " (مدل: ${tryList.firstOrNull() ?: "?"})"
                         )
                     )
                 }
@@ -264,11 +351,7 @@ class AiClient(private val client: OkHttpClient) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            Result.failure(
-                RuntimeException(
-                    "اتصال به ${provider.title} برقرار نشد؛ اینترنت، VPN یا پروکسی را بررسی کنید (${e.message?.take(80).orEmpty()})"
-                )
-            )
+            Result.failure(RuntimeException(friendlyNetworkError(provider, e)))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -382,7 +465,10 @@ class AiClient(private val client: OkHttpClient) {
             // Gemini non-chat / non-completions models
             "image", "-live", "aqa", "robotics", "computer-use", "deep-research", "lyria",
             // Groq: safety classifiers, TTS and agentic "compound" systems
-            "guard", "safeguard", "orpheus", "playai", "compound"
+            "guard", "safeguard", "orpheus", "playai", "compound",
+            // v3.1: non-text modalities that keep appearing in /models catalogs
+            "gpt-image", "sdxl", "sd3", "video-", "-video", "voice", "speech",
+            "omni-moderation", "bge", "voyage"
         )
         return nonChat.none { l.contains(it) }
     }
@@ -453,6 +539,27 @@ class AiClient(private val client: OkHttpClient) {
             l.contains("gpt-4o-mini") -> score = 700
             l.contains("claude-3-5-haiku") || l.contains("claude-3.5-haiku") -> score = 690
             l.contains("gemini-2.0-flash") -> score = 670
+            // --- generic family fallbacks (v3.1): a brand-new model id that matches no
+            // explicit rule still gets a sensible capability score from its family,
+            // instead of the bare 400 baseline, so "pick the strongest model" keeps
+            // working as vendors ship new minor versions.
+            else -> when {
+                l.contains("opus") -> score = 1100
+                l.contains("sonnet") -> score = 980
+                l.contains("haiku") -> score = 660
+                l.contains("gpt-5") && !l.contains("mini") && !l.contains("nano") -> score = 1080
+                l.contains("gemini") && l.contains("pro") -> score = 990
+                l.contains("gemini") && l.contains("flash") -> score = 780
+                l.contains("glm-") -> score = 930
+                l.contains("deepseek") -> score = 870
+                l.contains("grok") -> score = 870
+                l.contains("llama") && (l.contains("405b") || l.contains("maverick")) -> score = 865
+                l.contains("llama") && l.contains("70b") -> score = 840
+                l.contains("qwen") && (l.contains("max") || l.contains("235b")) -> score = 840
+                l.contains("mistral") && l.contains("large") -> score = 880
+                l.contains("command-a") -> score = 700
+                else -> score = 400
+            }
         }
         if (l.contains("thinking") || l.contains("reasoning")) score += 25
         if (l.contains("latest")) score += 10
@@ -495,6 +602,18 @@ class AiClient(private val client: OkHttpClient) {
     internal fun effectiveTemperature(provider: AiProvider, model: String, requested: Double): Double =
         if (provider == AiProvider.GOOGLE && model.lowercase().contains("gemini-3")) 1.0 else requested
 
+    /**
+     * Known-good request dialect for model families that document their quirks, so the
+     * client does not burn one 400 round-trip to learn them (see [learnQuirks] for the
+     * fallback that learns unknown models from the 400 answer text).
+     */
+    private fun defaultQuirks(model: String): ParamQuirks {
+        val l = model.lowercase()
+        val completionTokens = l.startsWith("gpt-5") || l.startsWith("o1") ||
+            l.startsWith("o3") || l.startsWith("o4") || l.startsWith("codex")
+        return ParamQuirks(completionTokens = completionTokens)
+    }
+
     private fun postChat(
         provider: AiProvider,
         cfg: ProviderConfig,
@@ -506,7 +625,7 @@ class AiClient(private val client: OkHttpClient) {
         withExtras: Boolean,
         http: OkHttpClient
     ): RawResponse {
-        val quirks = quirkMap[cooldownKey(provider, model)] ?: ParamQuirks()
+        val quirks = quirkMap[cooldownKey(provider, model)] ?: defaultQuirks(model)
         val payload = JSONObject()
             .put("model", model)
             .put("messages", messages)
@@ -1004,7 +1123,11 @@ ${untrustedSourceBoundary()}"""
                             markExhausted(provider, model, 30L * 60 * 1000)
                             throw AiHttpException(lastError, httpCode)
                         }
-                        httpCode in 400..499 -> throw AiHttpException(lastError, httpCode)
+                        // Non-retryable 4xx: surface the actionable Persian diagnosis
+                        httpCode in 400..499 -> throw AiHttpException(
+                            friendlyHttpError(provider, httpCode, errorText),
+                            httpCode
+                        )
                         else -> {
                             delay(1500L * (attempt + 1))
                             continue

@@ -25,6 +25,7 @@ import ir.salisec.autosender.data.StudioDraftEntity
 import ir.salisec.autosender.mail.DeliverabilityChecker
 import ir.salisec.autosender.mail.DeliverabilityReport
 import ir.salisec.autosender.mail.InboxClient
+import ir.salisec.autosender.net.NetworkCompat
 import ir.salisec.autosender.send.SendEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,12 +159,16 @@ class App : Application() {
     lateinit var engine: SendEngine
     lateinit var campaignRepository: CampaignRepository
     val session = CampaignSession()
-    val ok: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(120, TimeUnit.SECONDS)
-        .build()
+    // The compatibility SSL layer is installed once here; NetworkCompat.enabled
+    // (mirroring Settings.trustUserCas) decides per handshake whether user-added
+    // CA certificates are also accepted (VPN/proxy environments).
+    val ok: OkHttpClient = NetworkCompat.apply(
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
+    ).build()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -177,6 +182,7 @@ class App : Application() {
             .fallbackToDestructiveMigrationFrom(1)
             .build()
         prefs = Prefs(this)
+        NetworkCompat.enabled = prefs.load().trustUserCas
         ai = AiClient(ok)
         enricher = Enricher(ok, db.companyCacheDao())
         inbox = InboxClient()

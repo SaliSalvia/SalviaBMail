@@ -262,7 +262,7 @@ private fun PipelineTab(app: App) {
                     ?: withContext(Dispatchers.IO) {
                         if (s.sitestFolderUri.isNotBlank()) {
                             val root = DocumentFile.fromTreeUri(context, Uri.parse(s.sitestFolderUri))
-                            val folder = if (root != null) ReportReader.findFolder(root, m.domain, m.email) else null
+                            val folder = if (root != null) ReportReader.findFolder(context, root, m.domain, m.email) else null
                             if (folder != null) {
                                 ReportReader.readBundle(context, m.domain, folder, app.db.pdfCacheDao())
                             } else null
@@ -884,7 +884,7 @@ private fun InboxTab(app: App, onOpenSettings: () -> Unit) {
                                     ?: withContext(Dispatchers.IO) {
                                         if (currentSettings.sitestFolderUri.isNotBlank()) {
                                             val root = DocumentFile.fromTreeUri(context, Uri.parse(currentSettings.sitestFolderUri))
-                                            val folder = if (root != null) ReportReader.findFolder(root, lead.domain, lead.email) else null
+                                            val folder = if (root != null) ReportReader.findFolder(context, root, lead.domain, lead.email) else null
                                             if (folder != null) {
                                                 ReportReader.readBundle(context, lead.domain, folder, app.db.pdfCacheDao())
                                             } else null

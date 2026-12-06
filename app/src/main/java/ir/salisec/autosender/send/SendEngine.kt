@@ -613,7 +613,7 @@ class SendEngine(
             return@withContext "دسترسی پوشه گزارش‌ها معتبر نیست؛ پوشه را دوباره انتخاب و کمپین را تأیید کنید"
         }
         val folder = try {
-            ReportReader.findFolder(root, message.domain, message.email)
+            ReportReader.findFolder(appContext, root, message.domain, message.email)
         } catch (_: Exception) {
             null
         } ?: return@withContext "پوشه گزارش دامنه پیدا نشد؛ کمپین را دوباره اسکن و تأیید کنید"
