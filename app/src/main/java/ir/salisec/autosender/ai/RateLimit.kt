@@ -1,9 +1,9 @@
 package ir.salisec.autosender.ai
 
-import java.time.Instant
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 
 /**
  * What a 429 means for a free-tier provider:
@@ -12,7 +12,7 @@ import java.util.Locale
  */
 internal data class RateLimitInfo(val daily: Boolean, val retryAfterMs: Long?)
 
-// Google: quotaId "GenerateRequestsPerDayPerProjectPerModel-FreeTier" / "limit: 0"
+// Google: quotaId "GenerateRequestsPerDayPerModel-FreeTier" / "limit: 0"
 // Groq:   "... on tokens per day (TPD): Limit 100000 ..." / "requests per day (RPD)"
 // OpenRouter: "Rate limit exceeded: free-models-per-day ..."
 private val DAILY_RX = Regex(
@@ -33,7 +33,9 @@ private val GROQ_RETRY_RX = Regex(
 )
 
 /**
- * Parse both legal Retry-After forms: delta-seconds and HTTP-date (RFC 7231).
+ * Parse both legal Retry-After forms: delta-seconds and HTTP-date (IMF-fixdate).
+ * Uses java.text APIs supported on the app's minSdk 24; a formatter is created per
+ * call because SimpleDateFormat is mutable and not thread-safe.
  * [nowEpochMs] is injectable to keep date-form tests deterministic.
  */
 internal fun parseRetryDelayMs(
@@ -46,14 +48,9 @@ internal fun parseRetryDelayMs(
         if (seconds != null && seconds.isFinite() && seconds >= 0.0) {
             return secondsToMillis(seconds)
         }
-        val dateDelay = runCatching {
-            val retryAt = ZonedDateTime.parse(
-                header,
-                DateTimeFormatter.RFC_1123_DATE_TIME.withLocale(Locale.US)
-            ).toInstant().toEpochMilli()
-            (retryAt - nowEpochMs).coerceAtLeast(0L)
-        }.getOrNull()
-        if (dateDelay != null) return dateDelay
+        parseHttpDateEpochMs(header)?.let { retryAt ->
+            return if (retryAt <= nowEpochMs) 0L else retryAt - nowEpochMs
+        }
     }
 
     GOOGLE_RETRY_RX.find(body)?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.let {
@@ -67,6 +64,17 @@ internal fun parseRetryDelayMs(
         }
     }
     return null
+}
+
+/** Parse the strict IMF-fixdate form used by HTTP-date Retry-After headers. */
+private fun parseHttpDateEpochMs(value: String): Long? {
+    val formatter = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("GMT")
+    }
+    val position = ParsePosition(0)
+    val parsed = formatter.parse(value, position) ?: return null
+    return parsed.time.takeIf { position.index == value.length && position.errorIndex < 0 }
 }
 
 private fun secondsToMillis(seconds: Double): Long =
