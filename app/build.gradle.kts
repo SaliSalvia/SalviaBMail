@@ -16,8 +16,8 @@ android {
         applicationId = "ir.salisec.autosender"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "2.0.5"
+        versionCode = 9
+        versionName = "3.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
