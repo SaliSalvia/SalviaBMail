@@ -17,11 +17,12 @@ updates:
       androidx:
         patterns:
           - "androidx.*"
-    # A toolchain major is a coordinated migration (AGP -> Gradle -> Kotlin ->
-    # compileSdk -> Compose BOM), not a single-line dependency bump. Merging
-    # those PRs one by one is exactly what broke `main` (see CHANGELOG 2.1.0).
-    # They must be proposed and validated together in a dedicated PR.
+    # Toolchain changes are coordinated migrations. Keep the currently validated
+    # AGP 8.13.2 / Gradle 8.13 / Kotlin 2.2.21 set intact until a dedicated,
+    # fully tested upgrade PR proves a compatible combination.
     ignore:
+      - dependency-name: "gradle-wrapper"
+        update-types: ["version-update:semver-major"]
       - dependency-name: "com.android.application"
         update-types: ["version-update:semver-major"]
       - dependency-name: "org.jetbrains.kotlin.android"
