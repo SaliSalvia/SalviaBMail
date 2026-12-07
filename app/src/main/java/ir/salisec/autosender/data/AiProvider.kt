@@ -56,7 +56,7 @@ data class AiProvider(
             keyPlaceholder = "AIza...",
             keyUrl = "https://aistudio.google.com/apikey",
             freeTier = true,
-            fallbackModel = "gemini-2.5-flash",
+            fallbackModel = "gemini-3.1-flash-lite",
             hint = "سطح رایگان با سقف روزانه/دقیقه‌ای جدا برای هر مدل. سقف‌ها زیاد تغییر می‌کنند؛ اگر مدل قوی‌تر سهمیه رایگان نداشته باشد، برنامه خودکار سراغ مدل بعدی می‌رود. توجه: در سطح رایگان، گوگل ممکن است از ورودی‌ها برای بهبود محصولاتش استفاده کند."
         )
         val GROQ = AiProvider(
@@ -169,7 +169,7 @@ object ProviderCatalog {
         ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false),
         ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", false),
         ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false),
-        ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false)
+        ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false, "command-a-plus-05-2026")
     )
 
     /** Builds a new [AddedProvider] from a preset; [id] must be unique among all providers. */
