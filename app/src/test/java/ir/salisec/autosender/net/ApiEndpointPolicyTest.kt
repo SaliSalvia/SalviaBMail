@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLHandshakeException
 
@@ -47,6 +49,16 @@ class ApiEndpointPolicyTest {
         assertTrue(dns.contains("DNS"))
         assertTrue(tls.contains("TLS"))
         assertFalse(dns == tls)
+    }
+
+    @Test
+    fun onlyDefinitePreSendFailuresAreSafeForProviderFallback() {
+        assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(UnknownHostException("provider.example")))
+        assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(ConnectException("Connection refused")))
+        assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SSLHandshakeException("bad certificate")))
+        assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SocketTimeoutException("connect timed out")))
+        assertFalse(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SocketTimeoutException("read timed out")))
+        assertFalse(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(IOException("connection reset")))
     }
 
     @Test
