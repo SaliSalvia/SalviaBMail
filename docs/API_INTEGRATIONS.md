@@ -23,7 +23,7 @@ issues, tests, documentation, or exported build artifacts.
 - OpenRouter free mode uses the documented `openrouter/free` router first, then only model IDs ending in `:free`. A $0 model price without the `:free` variant is not treated as guaranteed free access. OpenRouter currently documents 20 RPM and 50 RPD for free variants; failed requests can count toward the daily cap.
 - Gemini free access is limited to eligible models and project quotas. Flash/Flash-Lite are preferred over Pro models; account billing configuration remains controlled by Google and must be checked in AI Studio.
 - Groq Chat Completions uses `max_completion_tokens` (the current documented field; `max_tokens` is deprecated). Its model list and rate-limit headers are treated as dynamic; the dashboard is authoritative for the account.
-- Promotional credits (for example, Cerebras credits), pay-as-you-go plans requiring purchased credits (for example, SambaNova), and developer-only preview access (for example, NVIDIA NIM) are not labeled as recurring free production quota.
+- Promotional credits (for example, Cerebras credits), pay-as-you-go plans requiring purchased credits (for example, SambaNova), trial/prototyping-only access (for example, Cohere trial keys), experimentation-only access (for example, Mistral's free experimentation plan), and developer-only preview access (for example, NVIDIA NIM) are not labeled as recurring free production quota.
 - Free-only generation is capped at two model passes per email. Model probing is limited to two candidates, health checks keep their small token budget, and the critic uses the same verified free model to avoid probing/using an unverified second model.
 
 ## Reliability behavior
