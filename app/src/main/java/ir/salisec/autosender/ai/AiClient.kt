@@ -670,6 +670,23 @@ class AiClient(private val client: OkHttpClient) {
         return ParamQuirks(completionTokens = completionTokens)
     }
 
+    internal fun adaptMessagesForProvider(provider: AiProvider, endpoint: String, messages: JSONArray): JSONArray {
+        val isCohereCompatibility = provider.title.contains("Cohere", ignoreCase = true) ||
+            endpoint.contains("cohere.ai/compatibility/", ignoreCase = true) ||
+            endpoint.contains("cohere.com/compatibility/", ignoreCase = true)
+        if (!isCohereCompatibility) return messages
+        return JSONArray().apply {
+            for (i in 0 until messages.length()) {
+                val item = messages.optJSONObject(i)?.let { JSONObject(it.toString()) } ?: continue
+                if (item.optString("role").equals("system", ignoreCase = true)) {
+                    // Cohere's official OpenAI-compatibility API documents system instructions as developer messages.
+                    item.put("role", "developer")
+                }
+                put(item)
+            }
+        }
+    }
+
     private fun postChat(
         provider: AiProvider,
         cfg: ProviderConfig,
@@ -684,7 +701,7 @@ class AiClient(private val client: OkHttpClient) {
         val quirks = quirkMap[cooldownKey(provider, model)] ?: defaultQuirks(provider, model)
         val payload = JSONObject()
             .put("model", model)
-            .put("messages", messages)
+            .put("messages", adaptMessagesForProvider(provider, endpoint, messages))
             .put("stream", false)
         if (!quirks.noTemperature) payload.put("temperature", temperature)
         payload.put(if (quirks.completionTokens) "max_completion_tokens" else "max_tokens", maxTokens)
@@ -776,11 +793,11 @@ class AiClient(private val client: OkHttpClient) {
             val cfg = s.config(prov)
             var model = cfg.model.trim().takeIf { !s.freeOnlyAi || isFreeTierModel(prov, it) }.orEmpty()
             var known = cfg.availableList().filter { !s.freeOnlyAi || isFreeTierModel(prov, it) }
-            var review = cfg.reviewModel.trim()
+            var review = cfg.reviewModel.trim().takeIf { !s.freeOnlyAi || isFreeTierModel(prov, it) }.orEmpty()
 
             if (model.isBlank() || (s.autoSelectBestModel && !cfg.verified)) {
                 val cached = cachedBestModels[prov.id]
-                if (cached != null && cfg.verified) {
+                if (cached != null && cfg.verified && (!s.freeOnlyAi || isFreeTierModel(prov, cached))) {
                     model = cached
                 } else {
                     val probe = probeAndSelectBestModel(s, prov).getOrNull()
