@@ -983,7 +983,11 @@ fun SettingsScreen(
         Section(
             header = "۷. حالت سازگاری شبکه (VPN / پروکسی)",
             icon = Icons.Default.VpnKey,
-            badge = if (s.trustUserCas) "فعال" else "خاموش (پیش‌فرض امن)",
+            badge = when {
+                s.trustUserCas && !NetworkCompat.compatibilitySocketFactoryInstalled -> "نیازمند راه‌اندازی مجدد"
+                s.trustUserCas -> "فعال"
+                else -> "خاموش (پیش‌فرض امن)"
+            },
             badgeColor = if (s.trustUserCas) OrangeWarn else MaterialTheme.colorScheme.primary
         ) {
             SubTitle("این گزینه فقط زمانی لازم است که گواهی HTTPS مقصد توسط یک CA نصب‌شده روی گوشی صادر شده باشد. مسیر عادی برنامه از TLS بومی Android/OkHttp استفاده می‌کند و نیازی به روشن‌کردن این گزینه برای VPN معمولی نیست.")
@@ -999,6 +1003,9 @@ fun SettingsScreen(
                 label = { Text("اعتماد به گواهی‌های نصب‌شدهٔ کاربر (برای VPN/پروکسی فیلترشکن)") }
             )
             SubTitle("اعتبارسنجی گواهی و نام میزبان همچنان اجباری است؛ هیچ بررسی TLS غیرفعال نمی‌شود. روشن‌کردن این گزینه برای یک نصب جدیدِ CA در مسیر HTTPS، پس از بستن کامل و اجرای دوباره برنامه اعمال می‌شود. خاموش‌کردن گزینه، اعتماد به CA کاربر را در اتصال سازگاری موجود فوراً غیرفعال می‌کند.")
+            if (s.trustUserCas && !NetworkCompat.compatibilitySocketFactoryInstalled) {
+                Chip("این گزینه ذخیره شده است؛ برای اعمال روی اتصال‌های شبکه، برنامه را کامل ببندید و دوباره اجرا کنید.", OrangeWarn)
+            }
             if (s.trustUserCas) {
                 NetworkCompat.initializationError?.let { error ->
                     Chip("لایه سازگاری TLS ساخته نشد: " + error, RedErr)
