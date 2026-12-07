@@ -155,6 +155,22 @@ class CustomProviderTest {
         assertTrue(ProviderConfig().extraHeaderPairs().isEmpty())
     }
 
+    @Test fun cohereCompatibilityMapsSystemToDeveloperRole() {
+        val input = org.json.JSONArray()
+            .put(org.json.JSONObject().put("role", "system").put("content", "system instructions"))
+            .put(org.json.JSONObject().put("role", "user").put("content", "hello"))
+        val adapted = client.adaptMessagesForProvider(
+            ProviderCatalog.instantiate(
+                ProviderCatalog.presets.first { it.title == "Cohere" },
+                "COHERE_TEST"
+            ).provider,
+            "https://api.cohere.ai/compatibility/v1/chat/completions",
+            input
+        )
+        assertEquals("developer", adapted.getJSONObject(0).getString("role"))
+        assertEquals("user", adapted.getJSONObject(1).getString("role"))
+    }
+
     // ---- model catalogs of other providers ------------------------------------------------------
 
     @Test fun togetherStyleBareArrayIsParsedAndNonChatTypesDropped() {
