@@ -23,6 +23,11 @@ object NetworkCompat {
     @Volatile
     var enabled: Boolean = false
 
+    /** Non-secret reason when Android cannot construct the optional compatibility TLS layer. */
+    @Volatile
+    var initializationError: String? = null
+        private set
+
     private val secureTrustManager: X509TrustManager by lazy {
         val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         factory.init(null as KeyStore?)
@@ -74,8 +79,13 @@ object NetworkCompat {
      */
     fun apply(builder: okhttp3.OkHttpClient.Builder): okhttp3.OkHttpClient.Builder =
         try {
-            builder.sslSocketFactory(compatSocketFactory, compositeTrustManager)
-        } catch (_: Exception) {
+            val socketFactory = compatSocketFactory
+            val trustManager = compositeTrustManager
+            builder.sslSocketFactory(socketFactory, trustManager).also {
+                initializationError = null
+            }
+        } catch (e: Exception) {
+            initializationError = e.message?.take(180) ?: e.javaClass.simpleName
             builder
         }
 }
