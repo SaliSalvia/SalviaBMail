@@ -85,9 +85,21 @@ object ApiNetworkDiagnostics {
             402 -> "حساب " + label + " به اعتبار یا طرح پرداخت نیاز دارد (HTTP 402)."
             403 -> {
                 val geoBlocked = listOf(
-                    "country", "region", "location", "geographic", "geo-block",
-                    "sanction", "unsupported country", "not available in your country",
-                    "ip restricted", "country not supported"
+                    "country not supported",
+                    "unsupported country",
+                    "not available in your country",
+                    "not available in your region",
+                    "region not supported",
+                    "unsupported region",
+                    "ip restricted",
+                    "ip address is restricted",
+                    "your ip is not allowed",
+                    "geographically restricted",
+                    "geo-restricted",
+                    "geo-blocked",
+                    "sanctioned country",
+                    "sanctioned region",
+                    "access from this country is not permitted"
                 ).any { text.contains(it) }
                 if (geoBlocked) {
                     "دسترسی " + label + " از موقعیت یا IP فعلی صریحاً محدود شده است (HTTP 403). متن کامل پاسخ سرویس را بررسی کنید؛ تغییر VPN فقط در صورت محدودیت جغرافیایی واقعی مؤثر است."
