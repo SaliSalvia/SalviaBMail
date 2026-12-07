@@ -16,11 +16,22 @@ issues, tests, documentation, or exported build artifacts.
 | Public company website snapshot | Read bounded public HTML for company context | No app credential | HTTP GET to the entered business domain; do not use this feature for private/internal hosts |
 | User SMTP/IMAP | Sending or reading mail using the configured account | User credentials over TLS/STARTTLS | Mail content and mailbox traffic |
 
+## Free-tier routing
+
+- **Free-only mode is enabled by default.** The provider chain excludes HCNSEC, OpenAI, DeepSeek, Mistral, paid-only presets and any custom provider not explicitly marked as free-tier. A custom provider's free-tier checkbox is an operator attestation, not automatic proof of zero billing.
+- Built-in no-cost quota providers are Google AI Studio, Groq Free and OpenRouter free variants. Quotas are account-, model-, region- and time-dependent; the app discovers model IDs at runtime and treats quota errors as provider/model availability signals rather than hard-coding daily allowances.
+- OpenRouter free mode uses the documented `openrouter/free` router first, then only model IDs ending in `:free`. A $0 model price without the `:free` variant is not treated as guaranteed free access. OpenRouter currently documents 20 RPM and 50 RPD for free variants; failed requests can count toward the daily cap.
+- Gemini free access is limited to eligible models and project quotas. Flash/Flash-Lite are preferred over Pro models; account billing configuration remains controlled by Google and must be checked in AI Studio.
+- Groq Chat Completions uses `max_completion_tokens` (the current documented field; `max_tokens` is deprecated). Its model list and rate-limit headers are treated as dynamic; the dashboard is authoritative for the account.
+- Promotional credits (for example, Cerebras credits), pay-as-you-go plans requiring purchased credits (for example, SambaNova), and developer-only preview access (for example, NVIDIA NIM) are not labeled as recurring free production quota.
+- Free-only generation is capped at two model passes per email. Model probing is limited to two candidates, health checks keep their small token budget, and the critic uses the same verified free model to avoid probing/using an unverified second model.
+
 ## Reliability behavior
 
 - Provider requests use finite connect/read/call timeouts. A timeout after starting an email send is an ambiguous delivery outcome: the queue must not retry it automatically.
 - Brevo's exact structured `400` response code `duplicate_parameter` is treated as an already-processed idempotency key. A plain error string containing the same phrase is not proof.
-- `429` responses are rate limits, not delivery-success signals. Respect `Retry-After` in either supported HTTP representation (delta seconds or RFC 1123 date) before a bounded retry. Daily quota exhaustion should skip that model/provider for a cooldown period.
+- `429` responses are rate limits, not delivery-success signals. Respect `Retry-After` (delta seconds or HTTP date) before at most one bounded retry; without a provider-supplied retry delay, stop rather than repeatedly consuming free requests. Daily quota exhaustion skips the model for a 24-hour in-memory cooldown.
+- A generic `408`, `5xx`, lost response, malformed successful response or empty completion is treated as an ambiguous POST outcome; the app does not automatically resend it or fail over to another model/provider.
 - Do not use SMTP `Message-ID` as a deduplication guarantee. An SMTP exception after `sendMessage` begins is `UNCERTAIN` and requires human reconciliation.
 - AI output is untrusted. Only the local `QualityGate` can authorize approval; provider success alone never means that copy is safe or factual.
 
@@ -38,4 +49,4 @@ The app does not promise that arbitrary OpenAI-compatible APIs have identical mo
 
 ## Verification
 
-The JVM suite exercises model-list parsing, quota classification, request dialect learning, and email-provider error mapping. These unit tests do not replace live provider contract tests, device tests, or vendor-side configuration verification. The remaining release evidence is tracked in [`P0_REMEDIATION_PLAN.md`](P0_REMEDIATION_PLAN.md).
+The JVM suite exercises model-list parsing, strict OpenRouter free-variant filtering, provider-aware free-model ranking, free-only provider-chain exclusion, bounded token budgets, quota classification, request dialect learning, and email-provider error mapping. These unit tests do not replace live provider contract tests, device tests, or vendor-side configuration verification. The remaining release evidence is tracked in [`P0_REMEDIATION_PLAN.md`](P0_REMEDIATION_PLAN.md).
