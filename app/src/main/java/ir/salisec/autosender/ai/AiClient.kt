@@ -307,10 +307,11 @@ class AiClient(private val client: OkHttpClient) {
                 if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
-                    if (out.daily) {
-                        markExhausted(provider, candidate)
-                        // OpenRouter's daily free-model cap is shared across all :free models.
-                        if (provider == AiProvider.OPENROUTER) break
+                    if (out.daily) markExhausted(provider, candidate)
+                    if (provider == AiProvider.OPENROUTER) {
+                        // Both RPM and RPD are shared across OpenRouter's free variants.
+                        if (!out.daily) markExhausted(provider, candidate, 60_000L)
+                        break
                     }
                 }
                 // Bad key: no other model of this provider can succeed
@@ -1208,9 +1209,7 @@ ${untrustedSourceBoundary()}"""
             val parsed: JSONObject? =
                 if (raw.code in 200..299) runCatching { JSONObject(raw.body) }.getOrNull() else null
             val choicesArr = parsed?.optJSONArray("choices")
-            val hasChoices = choicesArr != null && choicesArr.length() > 0
             val bodyError = parsed?.optJSONObject("error")
-            val bodyErrorCode = bodyError?.optInt("code", 0) ?: 0
             val httpCode = effectiveChatHttpCode(raw.code, raw.body)
             val errorText = if (httpCode != raw.code) {
                 bodyError?.optString("message").orEmpty().take(240)
