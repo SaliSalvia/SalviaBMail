@@ -66,7 +66,8 @@ class AiProviderTest {
         val s = Settings(
             hcnsKey = "k1",
             google = ProviderConfig(key = "g"),
-            groq = ProviderConfig(key = "q")
+            groq = ProviderConfig(key = "q"),
+            freeOnlyAi = false
         )
         assertEquals(listOf(AiProvider.HCNSEC, AiProvider.GOOGLE, AiProvider.GROQ), s.aiProviderChain())
         assertEquals(
@@ -76,7 +77,7 @@ class AiProviderTest {
     }
 
     @Test fun chainWithoutFallbackOnlyContainsSelectedProvider() {
-        val s = Settings(hcnsKey = "k1", groq = ProviderConfig(key = "q"), aiFallbackEnabled = false)
+        val s = Settings(hcnsKey = "k1", groq = ProviderConfig(key = "q"), aiFallbackEnabled = false, freeOnlyAi = false)
         assertEquals(listOf(AiProvider.HCNSEC), s.aiProviderChain())
         // selected provider without a key and no fallback = nothing usable
         assertTrue(s.copy(aiProvider = "GOOGLE").aiProviderChain().isEmpty())
@@ -86,6 +87,18 @@ class AiProviderTest {
         val s = Settings(aiProvider = "GOOGLE", groq = ProviderConfig(key = "q"))
         assertEquals(listOf(AiProvider.GROQ), s.aiProviderChain())
         assertTrue(s.hasAiKey())
+    }
+
+    @Test fun freeOnlyIsDefaultAndExcludesPaidProvidersFromTheCallChain() {
+        val s = Settings(
+            hcnsKey = "paid",
+            google = ProviderConfig(key = "google"),
+            groq = ProviderConfig(key = "groq"),
+            openRouter = ProviderConfig(key = "router")
+        )
+        assertTrue(s.freeOnlyAi)
+        assertEquals(listOf(AiProvider.GOOGLE, AiProvider.GROQ, AiProvider.OPENROUTER), s.aiProviderChain())
+        assertEquals(listOf(AiProvider.HCNSEC), s.copy(freeOnlyAi = false, aiFallbackEnabled = false).aiProviderChain())
     }
 
     @Test fun noKeysMeansNoAi() {
@@ -181,8 +194,7 @@ class AiProviderTest {
             listOf(
                 "deepseek/deepseek-chat-v3.1:free",
                 "qwen/qwen3-235b-a22b:free",
-                "openai/gpt-oss-120b:free",
-                "some/free-by-price"
+                "openai/gpt-oss-120b:free"
             ),
             parsed
         )
@@ -190,10 +202,26 @@ class AiProviderTest {
             listOf(
                 "openai/gpt-oss-120b:free",
                 "deepseek/deepseek-chat-v3.1:free",
-                "qwen/qwen3-235b-a22b:free",
-                "some/free-by-price"
+                "qwen/qwen3-235b-a22b:free"
             ),
             client.rankModels(parsed)
+        )
+    }
+
+    @Test fun providerAwareFreeRankingPrefersGeminiFlashAndGroqCurrentModels() {
+        assertEquals(
+            listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"),
+            client.rankModels(
+                listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
+                AiProvider.GOOGLE
+            )
+        )
+        assertEquals(
+            listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile"),
+            client.rankModels(
+                listOf("llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"),
+                AiProvider.GROQ
+            )
         )
     }
 
@@ -267,8 +295,9 @@ class AiProviderTest {
     }
 
     @Test fun thinkingModelsGetRoomForTheAnswerOnFreeProviders() {
-        assertEquals(6000, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 2800))
-        assertEquals(6000, client.effectiveMaxTokens(AiProvider.OPENROUTER, "deepseek/deepseek-r1:free", 2800))
+        assertEquals(2800, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 2800))
+        assertEquals(2800, client.effectiveMaxTokens(AiProvider.OPENROUTER, "deepseek/deepseek-r1:free", 2800))
+        assertEquals(16, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 16))
         assertEquals(2800, client.effectiveMaxTokens(AiProvider.GROQ, "llama-3.3-70b-versatile", 2800))
         // paid hcnsec behaviour is untouched
         assertEquals(2800, client.effectiveMaxTokens(AiProvider.HCNSEC, "o3", 2800))
