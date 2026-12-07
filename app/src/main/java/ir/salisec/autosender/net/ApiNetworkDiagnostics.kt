@@ -61,7 +61,8 @@ object ApiNetworkDiagnostics {
             is UnknownHostException,
             is ConnectException,
             is java.net.NoRouteToHostException,
-            is SSLException,
+            is SSLHandshakeException,
+            is SSLPeerUnverifiedException,
             is CertificateException,
             is UnknownServiceException -> true
             is SocketTimeoutException ->
