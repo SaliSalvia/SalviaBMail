@@ -19,6 +19,7 @@
 
 ### Security
 - اعتبارسنجی TLS و hostname غیرفعال نشده است. گزینه CA شخصی فقط به CA نصب‌شده اعتماد می‌کند و certificate validation را bypass نمی‌کند.
+- redirectهای downgrade از HTTPS به HTTP در کلاینت مرکزی بسته‌اند تا فعال‌بودن HTTP محلی باعث افشای تصادفی Authorization روی redirect نشود.
 - HTTP بدون TLS فقط پس از رضایت صریح کاربر فعال می‌شود و هشدار افشای کلید، prompt و داده گزارش نمایش داده می‌شود.
 
 ### Release
