@@ -41,6 +41,14 @@ class CustomProviderTest {
         assertEquals(ProviderCatalog.presets.size, ProviderCatalog.presets.map { it.title }.toSet().size)
     }
 
+    @Test fun updatedDeepSeekAndTogetherHostsMatchVendorDocumentation() {
+        val deepSeek = ProviderCatalog.presets.first { it.title == "DeepSeek" }
+        val together = ProviderCatalog.presets.first { it.title == "Together AI" }
+        assertEquals("https://api.deepseek.com/chat/completions", deepSeek.endpoint)
+        assertEquals("deepseek-flash", deepSeek.fallbackModel)
+        assertEquals("https://api.together.ai/v1/chat/completions", together.endpoint)
+    }
+
     @Test fun instantiatedPresetCarriesItsOwnEndpointAndIsCustom() {
         val a = catalogProvider()
         assertTrue(a.provider.custom)
