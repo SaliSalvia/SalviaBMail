@@ -254,6 +254,14 @@ class AiProviderTest {
 
     // ---- free-tier quota / rate-limit handling ---------------------------------------------
 
+    @Test fun openRouterEmbeddedHttp429IsRecognizedOnProbeResponses() {
+        val embedded = """{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}"""
+        assertEquals(429, client.effectiveChatHttpCode(200, embedded))
+        val success = """{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""
+        assertEquals(200, client.effectiveChatHttpCode(200, success))
+        assertEquals(429, client.effectiveChatHttpCode(429, embedded))
+    }
+
     @Test fun googleDailyQuotaIsDetected() {
         val body = """{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED",
             "details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
