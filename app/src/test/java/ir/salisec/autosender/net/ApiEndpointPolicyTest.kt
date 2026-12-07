@@ -53,6 +53,10 @@ class ApiEndpointPolicyTest {
     fun forbiddenAloneIsNotReportedAsGeoBlock() {
         val message = ApiNetworkDiagnostics.friendlyHttpError("Example AI", 403, "Forbidden")
         assertFalse(message.contains("موقعیت یا IP"))
+        val unrelated = ApiNetworkDiagnostics.friendlyHttpError(
+            "Example AI", 403, """{"message":"The selected model location metadata is unavailable"}"""
+        )
+        assertFalse(unrelated.contains("موقعیت یا IP"))
         val geo = ApiNetworkDiagnostics.friendlyHttpError("Example AI", 403, "country not supported")
         assertTrue(geo.contains("موقعیت یا IP"))
     }
