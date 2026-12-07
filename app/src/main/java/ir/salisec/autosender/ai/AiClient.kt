@@ -292,6 +292,13 @@ class AiClient(private val client: OkHttpClient) {
                             )
                         )
                     }
+                    if (out.code == 429) {
+                        if (provider == AiProvider.OPENROUTER) {
+                            markProviderExhausted(provider, if (out.daily) QUOTA_COOLDOWN_MS else 60_000L)
+                        } else if (out.daily) {
+                            markExhausted(provider, direct)
+                        }
+                    }
                     if (out.code == 401 || out.code == 402 || out.code == 403) {
                         return@withContext Result.failure(
                             RuntimeException(
@@ -857,6 +864,12 @@ class AiClient(private val client: OkHttpClient) {
             }
 
             for ((idx, candidate) in candidates.withIndex()) {
+                // A shared provider quota may be exhausted by the previous candidate in this
+                // already-materialized list. Re-check before sending another POST.
+                if (isCoolingDown(prov, candidate)) {
+                    if (isProviderCoolingDown(prov)) break
+                    continue
+                }
                 try {
                     draftOut = callModel(s, prov, draftMessages, candidate, 0.65, 2800)
                     activeModel = candidate
