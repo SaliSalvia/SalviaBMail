@@ -999,6 +999,11 @@ fun SettingsScreen(
                 label = { Text("اعتماد به گواهی‌های نصب‌شدهٔ کاربر (برای VPN/پروکسی فیلترشکن)") }
             )
             SubTitle("اعتبارسنجی گواهی و نام میزبان همچنان اجباری است؛ هیچ بررسی TLS غیرفعال نمی‌شود. روشن‌کردن این گزینه برای یک نصب جدیدِ CA در مسیر HTTPS، پس از بستن کامل و اجرای دوباره برنامه اعمال می‌شود. خاموش‌کردن گزینه، اعتماد به CA کاربر را در اتصال سازگاری موجود فوراً غیرفعال می‌کند.")
+            if (s.trustUserCas) {
+                NetworkCompat.initializationError?.let { error ->
+                    Chip("لایه سازگاری TLS ساخته نشد: " + error, RedErr)
+                }
+            }
             FilterChip(
                 selected = s.allowInsecureHttpApis,
                 onClick = {
