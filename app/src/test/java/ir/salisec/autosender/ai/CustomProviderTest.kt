@@ -90,20 +90,20 @@ class CustomProviderTest {
     @Test fun addedProvidersJoinTheChainAfterBuiltins() {
         val a = catalogProvider("ADD1", "oa")
         val b = customProvider("ADD2", "k", "https://x.example.com/v1/chat/completions")
-        val s = Settings(groq = ProviderConfig(key = "q"), addedProviders = listOf(a, b))
+        val s = Settings(groq = ProviderConfig(key = "q"), addedProviders = listOf(a, b), freeOnlyAi = false)
         assertEquals(listOf(AiProvider.GROQ, a.provider, b.provider), s.aiProviderChain())
         assertEquals(
             listOf(b.provider, AiProvider.GROQ, a.provider),
             s.copy(aiProvider = "ADD2").aiProviderChain()
         )
-        assertEquals(listOf(b.provider), s.copy(aiProvider = "ADD2", aiFallbackEnabled = false).aiProviderChain())
+        assertEquals(listOf(b.provider), s.copy(aiProvider = "ADD2", aiFallbackEnabled = false, freeOnlyAi = false).aiProviderChain())
     }
 
     @Test fun customProviderNeedsAnEndpointToBeUsable() {
         val noEndpoint = customProvider(key = "k", endpoint = "")
-        assertFalse(Settings(addedProviders = listOf(noEndpoint)).hasAiKey())
+        assertFalse(Settings(addedProviders = listOf(noEndpoint), freeOnlyAi = false).hasAiKey())
         val ready = customProvider(key = "k", endpoint = "https://x.example.com/v1/chat/completions")
-        assertTrue(Settings(addedProviders = listOf(ready)).hasAiKey())
+        assertTrue(Settings(addedProviders = listOf(ready), freeOnlyAi = false).hasAiKey())
     }
 
     @Test fun configOfAnAddedProviderIsReadAndWrittenInPlace() {
