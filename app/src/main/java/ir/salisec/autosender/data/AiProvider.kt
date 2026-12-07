@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val GOOGLE_CHAT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+const val DEEPSEEK_CHAT_ENDPOINT = "https://api.deepseek.com/chat/completions"
 const val GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 const val OPENROUTER_CHAT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -56,7 +57,7 @@ data class AiProvider(
             keyPlaceholder = "AIza...",
             keyUrl = "https://aistudio.google.com/apikey",
             freeTier = true,
-            fallbackModel = "gemini-2.5-flash",
+            fallbackModel = "gemini-3.8-flash",
             hint = "سطح رایگان با سقف روزانه/دقیقه‌ای جدا برای هر مدل. سقف‌ها زیاد تغییر می‌کنند؛ اگر مدل قوی‌تر سهمیه رایگان نداشته باشد، برنامه خودکار سراغ مدل بعدی می‌رود. توجه: در سطح رایگان، گوگل ممکن است از ورودی‌ها برای بهبود محصولاتش استفاده کند."
         )
         val GROQ = AiProvider(
@@ -67,7 +68,7 @@ data class AiProvider(
             keyPlaceholder = "gsk_...",
             keyUrl = "https://console.groq.com/keys",
             freeTier = true,
-            fallbackModel = "llama-3.3-70b-versatile",
+            fallbackModel = "openai/gpt-oss-120b",
             hint = "سطح رایگان با سقف درخواست و توکن در دقیقه و در روز برای هر مدل؛ بسیار سریع. وقتی سقف روزانهٔ یک مدل پر شود، مدل بعدی امتحان می‌شود."
         )
         val OPENROUTER = AiProvider(
@@ -78,8 +79,8 @@ data class AiProvider(
             keyPlaceholder = "sk-or-...",
             keyUrl = "https://openrouter.ai/keys",
             freeTier = true,
-            fallbackModel = "meta-llama/llama-3.3-70b-instruct:free",
-            hint = "فقط مدل‌های رایگان (:free) انتخاب می‌شوند؛ سقف روزانهٔ مشترک برای همهٔ آن‌ها حدود چند ده درخواست است و با شارژ حداقلی حساب بالا می‌رود. اگر خطای data policy / Free model publication دیدید، در تنظیمات Privacy حساب OpenRouter استفاده از مدل‌های رایگان را مجاز کنید. توجه: ارائه‌دهندگان مدل‌های رایگان ممکن است ورودی را ثبت یا برای آموزش استفاده کنند."
+            fallbackModel = "openrouter/free",
+            hint = "مسیریاب رسمی مدل‌های رایگان؛ هر درخواست به یک مدل رایگان سازگار هدایت می‌شود. سقف سطح رایگان فعلی: ۲۰ درخواست در دقیقه و ۵۰ درخواست در روز؛ درخواست‌های ناموفق هم ممکن است در سقف روزانه محاسبه شوند. مدل‌ها و محدودیت‌ها متغیرند. پیش از ارسال گزارش یا داده حساس، سیاست نگهداری داده ارائه‌دهنده نهایی را بررسی کنید."
         )
 
         /** Providers shipped with the app, in fallback order. */
@@ -159,17 +160,17 @@ object ProviderCatalog {
 
     val presets: List<ProviderPreset> = listOf(
         ProviderPreset("OpenAI", "https://api.openai.com/v1/chat/completions", "sk-...", "https://platform.openai.com/api-keys", false, "gpt-4o-mini"),
-        ProviderPreset("DeepSeek", "https://api.deepseek.com/v1/chat/completions", "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-chat"),
+        ProviderPreset("DeepSeek", DEEPSEEK_CHAT_ENDPOINT, "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-flash"),
         ProviderPreset("Mistral", "https://api.mistral.ai/v1/chat/completions", "...", "https://console.mistral.ai/api-keys", false, "mistral-small-latest"),
-        ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false),
-        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", true),
-        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", true),
-        ProviderPreset("Together AI", "https://api.together.xyz/v1/chat/completions", "...", "https://api.together.ai/settings/api-keys", false),
-        ProviderPreset("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "...", "https://deepinfra.com/dash/api_keys", false),
-        ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false),
-        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", true),
-        ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false),
-        ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false)
+        ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false, "grok-4.6"),
+        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", false, "zai-glm-4.7"),
+        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", false, "GLM-5.3"),
+        ProviderPreset("Together AI", "https://api.together.ai/v1/chat/completions", "...", "https://api.together.ai/settings/api-keys", false, "Qwen/Qwen3.5-9B"),
+        ProviderPreset("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "...", "https://deepinfra.com/dash/api_keys", false, "deepseek-ai/DeepSeek-V4-Flash-0731"),
+        ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false, "accounts/fireworks/models/muse-spark-open"),
+        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", false, "deepseek-ai/deepseek-v4-flash"),
+        ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false, "meta-llama/Meta-Llama-3-8B-Instruct"),
+        ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false, "command-a-plus-05-2026")
     )
 
     /** Builds a new [AddedProvider] from a preset; [id] must be unique among all providers. */

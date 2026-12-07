@@ -1,6 +1,7 @@
 package ir.salisec.autosender.ai
 
 import ir.salisec.autosender.data.AiProvider
+import ir.salisec.autosender.data.DEEPSEEK_CHAT_ENDPOINT
 import ir.salisec.autosender.data.GOOGLE_CHAT_ENDPOINT
 import ir.salisec.autosender.data.GROQ_CHAT_ENDPOINT
 import ir.salisec.autosender.data.OPENROUTER_CHAT_ENDPOINT
@@ -53,6 +54,7 @@ class AiProviderTest {
         assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/models", client.modelsEndpoint(GOOGLE_CHAT_ENDPOINT))
         assertEquals("https://api.groq.com/openai/v1/models", client.modelsEndpoint(GROQ_CHAT_ENDPOINT))
         assertEquals("https://openrouter.ai/api/v1/models", client.modelsEndpoint(OPENROUTER_CHAT_ENDPOINT))
+        assertEquals("https://api.deepseek.com/models", client.modelsEndpoint(DEEPSEEK_CHAT_ENDPOINT))
     }
 
     // ---- provider selection / fallback chain -----------------------------------------------
@@ -66,7 +68,8 @@ class AiProviderTest {
         val s = Settings(
             hcnsKey = "k1",
             google = ProviderConfig(key = "g"),
-            groq = ProviderConfig(key = "q")
+            groq = ProviderConfig(key = "q"),
+            freeOnlyAi = false
         )
         assertEquals(listOf(AiProvider.HCNSEC, AiProvider.GOOGLE, AiProvider.GROQ), s.aiProviderChain())
         assertEquals(
@@ -76,7 +79,7 @@ class AiProviderTest {
     }
 
     @Test fun chainWithoutFallbackOnlyContainsSelectedProvider() {
-        val s = Settings(hcnsKey = "k1", groq = ProviderConfig(key = "q"), aiFallbackEnabled = false)
+        val s = Settings(hcnsKey = "k1", groq = ProviderConfig(key = "q"), aiFallbackEnabled = false, freeOnlyAi = false)
         assertEquals(listOf(AiProvider.HCNSEC), s.aiProviderChain())
         // selected provider without a key and no fallback = nothing usable
         assertTrue(s.copy(aiProvider = "GOOGLE").aiProviderChain().isEmpty())
@@ -86,6 +89,18 @@ class AiProviderTest {
         val s = Settings(aiProvider = "GOOGLE", groq = ProviderConfig(key = "q"))
         assertEquals(listOf(AiProvider.GROQ), s.aiProviderChain())
         assertTrue(s.hasAiKey())
+    }
+
+    @Test fun freeOnlyIsDefaultAndExcludesPaidProvidersFromTheCallChain() {
+        val s = Settings(
+            hcnsKey = "paid",
+            google = ProviderConfig(key = "google"),
+            groq = ProviderConfig(key = "groq"),
+            openRouter = ProviderConfig(key = "router")
+        )
+        assertTrue(s.freeOnlyAi)
+        assertEquals(listOf(AiProvider.GOOGLE, AiProvider.GROQ, AiProvider.OPENROUTER), s.aiProviderChain())
+        assertEquals(listOf(AiProvider.HCNSEC), s.copy(freeOnlyAi = false, aiFallbackEnabled = false).aiProviderChain())
     }
 
     @Test fun noKeysMeansNoAi() {
@@ -181,8 +196,7 @@ class AiProviderTest {
             listOf(
                 "deepseek/deepseek-chat-v3.1:free",
                 "qwen/qwen3-235b-a22b:free",
-                "openai/gpt-oss-120b:free",
-                "some/free-by-price"
+                "openai/gpt-oss-120b:free"
             ),
             parsed
         )
@@ -190,10 +204,47 @@ class AiProviderTest {
             listOf(
                 "openai/gpt-oss-120b:free",
                 "deepseek/deepseek-chat-v3.1:free",
-                "qwen/qwen3-235b-a22b:free",
-                "some/free-by-price"
+                "qwen/qwen3-235b-a22b:free"
             ),
             client.rankModels(parsed)
+        )
+    }
+
+    @Test fun freeOnlyModelAllowlistRejectsPaidFlagshipsAndAcceptsCurrentFreeChoices() {
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-3.8-flash"))
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-3.5-flash-lite"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-pro"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-4-hydrogen"))
+        assertTrue(client.isFreeTierModel(AiProvider.GROQ, "openai/gpt-oss-120b"))
+        assertTrue(client.isFreeTierModel(AiProvider.GROQ, "qwen/qwen3.8-27b"))
+        assertFalse(client.isFreeTierModel(AiProvider.GROQ, "llama-3.3-70b-versatile"))
+        assertTrue(client.isFreeTierModel(AiProvider.OPENROUTER, "openrouter/free"))
+        assertTrue(client.isFreeTierModel(AiProvider.OPENROUTER, "nvidia/nemotron:free"))
+        assertFalse(client.isFreeTierModel(AiProvider.OPENROUTER, "nvidia/nemotron"))
+        assertFalse(client.isFreeTierModel(AiProvider.HCNSEC, "gpt-4o"))
+    }
+
+    @Test fun sharedOpenRouterFreeQuotaCooldownAppliesToEveryModelId() {
+        client.markProviderExhausted(AiProvider.OPENROUTER, 60_000L)
+        assertTrue(client.isProviderCoolingDown(AiProvider.OPENROUTER))
+        assertFalse(client.isProviderCoolingDown(AiProvider.GROQ))
+    }
+
+    @Test fun providerAwareFreeRankingPrefersGeminiFlashAndGroqCurrentModels() {
+        assertEquals(
+            listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"),
+            client.rankModels(
+                listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+                AiProvider.GOOGLE
+            )
+        )
+        assertEquals(
+            listOf("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile"),
+            client.rankModels(
+                listOf("llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"),
+                AiProvider.GROQ
+            )
         )
     }
 
@@ -212,6 +263,14 @@ class AiProviderTest {
     }
 
     // ---- free-tier quota / rate-limit handling ---------------------------------------------
+
+    @Test fun openRouterEmbeddedHttp429IsRecognizedOnProbeResponses() {
+        val embedded = """{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}"""
+        assertEquals(429, client.effectiveChatHttpCode(200, embedded))
+        val success = """{"choices":[{"message":{"role":"assistant","content":"OK"}}]}"""
+        assertEquals(200, client.effectiveChatHttpCode(200, success))
+        assertEquals(429, client.effectiveChatHttpCode(429, embedded))
+    }
 
     @Test fun googleDailyQuotaIsDetected() {
         val body = """{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED",
@@ -267,8 +326,9 @@ class AiProviderTest {
     }
 
     @Test fun thinkingModelsGetRoomForTheAnswerOnFreeProviders() {
-        assertEquals(6000, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 2800))
-        assertEquals(6000, client.effectiveMaxTokens(AiProvider.OPENROUTER, "deepseek/deepseek-r1:free", 2800))
+        assertEquals(2800, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 2800))
+        assertEquals(2800, client.effectiveMaxTokens(AiProvider.OPENROUTER, "deepseek/deepseek-r1:free", 2800))
+        assertEquals(16, client.effectiveMaxTokens(AiProvider.GOOGLE, "gemini-2.5-flash", 16))
         assertEquals(2800, client.effectiveMaxTokens(AiProvider.GROQ, "llama-3.3-70b-versatile", 2800))
         // paid hcnsec behaviour is untouched
         assertEquals(2800, client.effectiveMaxTokens(AiProvider.HCNSEC, "o3", 2800))

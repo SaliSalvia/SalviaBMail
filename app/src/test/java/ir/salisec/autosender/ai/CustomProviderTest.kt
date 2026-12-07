@@ -41,6 +41,14 @@ class CustomProviderTest {
         assertEquals(ProviderCatalog.presets.size, ProviderCatalog.presets.map { it.title }.toSet().size)
     }
 
+    @Test fun updatedDeepSeekAndTogetherHostsMatchVendorDocumentation() {
+        val deepSeek = ProviderCatalog.presets.first { it.title == "DeepSeek" }
+        val together = ProviderCatalog.presets.first { it.title == "Together AI" }
+        assertEquals("https://api.deepseek.com/chat/completions", deepSeek.endpoint)
+        assertEquals("deepseek-flash", deepSeek.fallbackModel)
+        assertEquals("https://api.together.ai/v1/chat/completions", together.endpoint)
+    }
+
     @Test fun instantiatedPresetCarriesItsOwnEndpointAndIsCustom() {
         val a = catalogProvider()
         assertTrue(a.provider.custom)
@@ -90,20 +98,20 @@ class CustomProviderTest {
     @Test fun addedProvidersJoinTheChainAfterBuiltins() {
         val a = catalogProvider("ADD1", "oa")
         val b = customProvider("ADD2", "k", "https://x.example.com/v1/chat/completions")
-        val s = Settings(groq = ProviderConfig(key = "q"), addedProviders = listOf(a, b))
+        val s = Settings(groq = ProviderConfig(key = "q"), addedProviders = listOf(a, b), freeOnlyAi = false)
         assertEquals(listOf(AiProvider.GROQ, a.provider, b.provider), s.aiProviderChain())
         assertEquals(
             listOf(b.provider, AiProvider.GROQ, a.provider),
             s.copy(aiProvider = "ADD2").aiProviderChain()
         )
-        assertEquals(listOf(b.provider), s.copy(aiProvider = "ADD2", aiFallbackEnabled = false).aiProviderChain())
+        assertEquals(listOf(b.provider), s.copy(aiProvider = "ADD2", aiFallbackEnabled = false, freeOnlyAi = false).aiProviderChain())
     }
 
     @Test fun customProviderNeedsAnEndpointToBeUsable() {
         val noEndpoint = customProvider(key = "k", endpoint = "")
-        assertFalse(Settings(addedProviders = listOf(noEndpoint)).hasAiKey())
+        assertFalse(Settings(addedProviders = listOf(noEndpoint), freeOnlyAi = false).hasAiKey())
         val ready = customProvider(key = "k", endpoint = "https://x.example.com/v1/chat/completions")
-        assertTrue(Settings(addedProviders = listOf(ready)).hasAiKey())
+        assertTrue(Settings(addedProviders = listOf(ready), freeOnlyAi = false).hasAiKey())
     }
 
     @Test fun configOfAnAddedProviderIsReadAndWrittenInPlace() {
@@ -153,6 +161,53 @@ class CustomProviderTest {
             parseHeaderLines(raw)
         )
         assertTrue(ProviderConfig().extraHeaderPairs().isEmpty())
+    }
+
+    @Test fun providerSpecificTokenDialectUsesDocumentedCompletionField() {
+        val cerebras = ProviderCatalog.instantiate(
+            ProviderCatalog.presets.first { it.title == "Cerebras" },
+            "CEREBRAS_TEST"
+        ).provider
+        assertTrue(client.usesCompletionTokenParam(AiProvider.GROQ, "openai/gpt-oss-120b"))
+        assertTrue(client.usesCompletionTokenParam(cerebras, "zai-glm-4.7"))
+        assertFalse(client.usesCompletionTokenParam(AiProvider.GOOGLE, "gemini-3.1-flash-lite"))
+        val cohere = ProviderCatalog.instantiate(
+            ProviderCatalog.presets.first { it.title == "Cohere" },
+            "COHERE_TEST"
+        ).provider
+        assertFalse(client.usesCompletionTokenParam(cohere, "command-a-plus-05-2026"))
+    }
+
+    @Test fun catalogEndpointsAndFallbacksMatchCurrentProviderContracts() {
+        val together = ProviderCatalog.presets.first { it.title == "Together AI" }
+        assertEquals("https://api.together.ai/v1/chat/completions", together.endpoint)
+        assertEquals("Qwen/Qwen3.5-9B", together.fallbackModel)
+
+        val deepseek = ProviderCatalog.presets.first { it.title == "DeepSeek" }
+        assertEquals("deepseek-flash", deepseek.fallbackModel)
+
+        val cerebras = ProviderCatalog.presets.first { it.title == "Cerebras" }
+        assertEquals("zai-glm-4.7", cerebras.fallbackModel)
+
+        val cohere = ProviderCatalog.presets.first { it.title == "Cohere" }
+        assertEquals("https://api.cohere.ai/compatibility/v1/chat/completions", cohere.endpoint)
+        assertEquals("command-a-plus-05-2026", cohere.fallbackModel)
+    }
+
+    @Test fun cohereCompatibilityMapsSystemToDeveloperRole() {
+        val input = org.json.JSONArray()
+            .put(org.json.JSONObject().put("role", "system").put("content", "system instructions"))
+            .put(org.json.JSONObject().put("role", "user").put("content", "hello"))
+        val adapted = client.adaptMessagesForProvider(
+            ProviderCatalog.instantiate(
+                ProviderCatalog.presets.first { it.title == "Cohere" },
+                "COHERE_TEST"
+            ).provider,
+            "https://api.cohere.ai/compatibility/v1/chat/completions",
+            input
+        )
+        assertEquals("developer", adapted.getJSONObject(0).getString("role"))
+        assertEquals("user", adapted.getJSONObject(1).getString("role"))
     }
 
     // ---- model catalogs of other providers ------------------------------------------------------

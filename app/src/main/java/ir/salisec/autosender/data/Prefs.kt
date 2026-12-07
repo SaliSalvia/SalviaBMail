@@ -35,6 +35,8 @@ data class Settings(
     val aiProvider: String = "HCNSEC",
     // when the chosen provider fails or its free daily quota is used up, try the other keyed providers
     val aiFallbackEnabled: Boolean = true,
+    /** When enabled, paid providers are never called; only providers explicitly marked free-tier are eligible. */
+    val freeOnlyAi: Boolean = true,
     val google: ProviderConfig = ProviderConfig(endpoint = GOOGLE_CHAT_ENDPOINT),
     val groq: ProviderConfig = ProviderConfig(endpoint = GROQ_CHAT_ENDPOINT),
     val openRouter: ProviderConfig = ProviderConfig(endpoint = OPENROUTER_CHAT_ENDPOINT),
@@ -162,7 +164,7 @@ data class Settings(
      */
     fun aiProviderChain(): List<AiProvider> {
         val active = provider()
-        val keyed = allProviders().filter { isProviderUsable(it) }
+        val keyed = allProviders().filter { isProviderUsable(it) && (!freeOnlyAi || it.freeTier) }
         return if (aiFallbackEnabled) {
             keyed.filter { it == active } + keyed.filter { it != active }
         } else {
@@ -265,6 +267,7 @@ class Prefs(context: Context) {
         maxAiCallsPerEmail = sp.getInt("maxAiCallsPerEmail", 3).coerceIn(1, 3),
         aiProvider = selectedProvider,
         aiFallbackEnabled = sp.getBoolean("aiFallbackEnabled", true),
+        freeOnlyAi = sp.getBoolean("freeOnlyAi", true),
         google = loadProvider("google", AiProvider.GOOGLE),
         groq = loadProvider("groq", AiProvider.GROQ),
         openRouter = loadProvider("openRouter", AiProvider.OPENROUTER),
@@ -326,6 +329,7 @@ class Prefs(context: Context) {
             .putInt("maxAiCallsPerEmail", s.maxAiCallsPerEmail.coerceIn(1, 3))
             .putString("aiProvider", s.providerById(s.aiProvider).id)
             .putBoolean("aiFallbackEnabled", s.aiFallbackEnabled)
+            .putBoolean("freeOnlyAi", s.freeOnlyAi)
             .putString("template1", s.template1.trim())
             .putString("template2", s.template2.trim())
             .putString("template3", s.template3.trim())
