@@ -171,6 +171,9 @@ class App : Application() {
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(120, TimeUnit.SECONDS)
+            // Cleartext is enabled only for explicit local HTTP opt-in. Never follow
+            // an HTTPS -> HTTP downgrade redirect that could expose Authorization headers.
+            .followSslRedirects(false)
 
         // Keep OkHttp/Android's native TLS path untouched for normal operation.
         // The custom socket factory is installed only when the user explicitly
