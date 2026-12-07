@@ -186,6 +186,9 @@ class AiClient(private val client: OkHttpClient) {
         provider: AiProvider = s.provider()
     ): Result<ModelProbeResult> = withContext(Dispatchers.IO) {
         val cfg = s.config(provider)
+        if (s.freeOnlyAi && !provider.freeTier) {
+            return@withContext Result.failure(IllegalStateException("حالت فقط رایگان فعال است؛ درخواست به پرووایدر پولی ${provider.title} مسدود شد."))
+        }
         if (cfg.key.isBlank()) {
             return@withContext Result.failure(IllegalStateException("کلید API ${provider.title} وارد نشده است"))
         }
@@ -229,7 +232,13 @@ class AiClient(private val client: OkHttpClient) {
                 modelsFailure = e.message?.take(200) ?: "خطا در دریافت لیست مدل‌ها"
             }
 
-            var ranked = if (modelsFailure == null) rankModels(parseModelList(provider, rawModels)) else emptyList()
+            var ranked = if (modelsFailure == null) rankModels(parseModelList(provider, rawModels), provider) else emptyList()
+            // OpenRouter's official free router avoids stale model IDs and selects a currently
+            // available free chat model dynamically. Keep concrete :free variants as fallback.
+            if (provider == AiProvider.OPENROUTER) {
+                ranked = listOf("openrouter/free") + ranked.filterNot { it == "openrouter/free" }
+                if (ranked.isNotEmpty()) modelsFailure = null
+            }
             if (modelsFailure == null && ranked.isEmpty()) {
                 modelsFailure = if (provider == AiProvider.OPENROUTER) {
                     "هیچ مدل رایگان (:free) فعالی در این کلید پیدا نشد"
@@ -241,7 +250,11 @@ class AiClient(private val client: OkHttpClient) {
             if (modelsFailure != null && ranked.isEmpty()) {
                 // Rescue path: probe the stored (or fallback) model directly on
                 // chat/completions; a relay can have a broken /models and a healthy chat API.
-                val direct = cfg.model.trim().ifBlank { provider.fallbackModel }
+                val direct = when {
+                    provider == AiProvider.OPENROUTER -> "openrouter/free"
+                    s.freeOnlyAi -> provider.fallbackModel
+                    else -> cfg.model.trim().ifBlank { provider.fallbackModel }
+                }
                 if (direct.isNotBlank()) {
                     val t0 = System.currentTimeMillis()
                     val out = probeSingleModel(provider, cfg, endpoint, direct)
@@ -292,7 +305,11 @@ class AiClient(private val client: OkHttpClient) {
                 if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
-                    if (out.daily) markExhausted(provider, candidate)
+                    if (out.daily) {
+                        markExhausted(provider, candidate)
+                        // OpenRouter's daily free-model cap is shared across all :free models.
+                        if (provider == AiProvider.OPENROUTER) break
+                    }
                 }
                 // Bad key: no other model of this provider can succeed
                 if (out.code == 401 || out.code == 403) break
@@ -323,7 +340,7 @@ class AiClient(private val client: OkHttpClient) {
             }
 
             val selected = winner ?: ranked.first()
-            val review = ranked.firstOrNull {
+            val review = if (provider.freeTier) selected else ranked.firstOrNull {
                 it != selected && modelCapabilityScore(it) >= 700 && !isCoolingDown(provider, it)
             } ?: selected
             if (winner != null) cachedBestModels[provider.id] = selected
@@ -408,7 +425,7 @@ class AiClient(private val client: OkHttpClient) {
             if (o != null) {
                 // Groq marks retired models with active=false
                 if (o.has("active") && !o.optBoolean("active", true)) continue
-                if (provider == AiProvider.OPENROUTER && !isFreeOpenRouterModel(o, id)) continue
+                if (provider == AiProvider.OPENROUTER && !isFreeOpenRouterModel(id)) continue
                 if (!hasTextOutput(o)) continue
                 if (isNonChatType(o)) continue
             } else if (provider == AiProvider.OPENROUTER) {
@@ -425,17 +442,10 @@ class AiClient(private val client: OkHttpClient) {
         return t in setOf("embedding", "embeddings", "image", "audio", "moderation", "rerank", "tts", "transcribe")
     }
 
-    private fun isFreeOpenRouterModel(o: JSONObject, id: String): Boolean {
-        if (id.endsWith(":free")) return true
-        val pricing = o.optJSONObject("pricing") ?: return false
-        return priceIsZero(pricing.opt("prompt")) && priceIsZero(pricing.opt("completion"))
-    }
-
-    private fun priceIsZero(v: Any?): Boolean = when (v) {
-        is Number -> v.toDouble() == 0.0
-        is String -> v.trim().toDoubleOrNull() == 0.0
-        else -> false
-    }
+    private fun isFreeOpenRouterModel(id: String): Boolean =
+        // A $0 price alone does not guarantee access on an unfunded account; :free is the
+        // documented free variant. The separate openrouter/free router is inserted explicitly.
+        id.endsWith(":free")
 
     private fun hasTextOutput(o: JSONObject): Boolean {
         val out = o.optJSONObject("architecture")?.optJSONArray("output_modalities") ?: return true
@@ -444,11 +454,42 @@ class AiClient(private val client: OkHttpClient) {
         return false
     }
 
-    /** Chat models only, strongest first. */
+    /** Chat models only, strongest first using the generic capability heuristic. */
     fun rankModels(ids: List<String>): List<String> = ids
         .distinct()
         .filter { isChatModel(it) }
         .sortedWith(compareByDescending<String> { modelCapabilityScore(it) }.thenBy { it })
+
+    /** Provider-aware ranking keeps known no-cost/low-cost candidates ahead of paid flagship models. */
+    fun rankModels(ids: List<String>, provider: AiProvider): List<String> = ids
+        .distinct()
+        .filter { isChatModel(it) }
+        .sortedWith(
+            compareByDescending<String> { freeTierPriority(provider, it) }
+                .thenByDescending { modelCapabilityScore(it) }
+                .thenBy { it }
+        )
+
+    private fun freeTierPriority(provider: AiProvider, model: String): Int {
+        val id = model.lowercase()
+        return when (provider) {
+            AiProvider.GOOGLE -> when {
+                "flash-lite" in id -> 1100
+                "flash" in id && "preview" !in id -> 1000
+                "gemma" in id -> 800
+                "pro" in id -> 100
+                else -> 400
+            }
+            AiProvider.GROQ -> when {
+                "gpt-oss-120b" in id -> 1100
+                "qwen3.8-27b" in id -> 1050
+                "gpt-oss-20b" in id -> 950
+                else -> modelCapabilityScore(model)
+            }
+            AiProvider.OPENROUTER -> if (id == "openrouter/free") 1200 else modelCapabilityScore(model)
+            else -> modelCapabilityScore(model)
+        }
+    }
 
     private fun isChatModel(id: String): Boolean {
         val l = id.lowercase()
@@ -589,7 +630,9 @@ class AiClient(private val client: OkHttpClient) {
         val l = model.lowercase()
         val thinks = l.contains("gemini-2.5") || l.contains("gemini-3") || l.contains("r1") ||
             l.contains("thinking") || l.contains("gpt-oss") || l.contains("qwen3") || l.contains("reasoner")
-        return if (thinks) maxOf(requested, 6000) else requested
+        // Never inflate a health-check's 16-token budget to thousands of tokens. The caller's
+        // explicit output budget already leaves room for visible JSON while protecting free TPM.
+        return if (thinks) requested.coerceAtMost(3600) else requested
     }
 
     /** Google recommends the default temperature (1.0) for Gemini 3 models. */
@@ -601,9 +644,11 @@ class AiClient(private val client: OkHttpClient) {
      * client does not burn one 400 round-trip to learn them (see [learnQuirks] for the
      * fallback that learns unknown models from the 400 answer text).
      */
-    private fun defaultQuirks(model: String): ParamQuirks {
+    private fun defaultQuirks(provider: AiProvider, model: String): ParamQuirks {
         val l = model.lowercase()
-        val completionTokens = l.startsWith("gpt-5") || l.startsWith("o1") ||
+        // Groq documents max_completion_tokens and deprecates max_tokens across Chat Completions.
+        val completionTokens = provider == AiProvider.GROQ ||
+            l.startsWith("gpt-5") || l.startsWith("o1") ||
             l.startsWith("o3") || l.startsWith("o4") || l.startsWith("codex")
         return ParamQuirks(completionTokens = completionTokens)
     }
@@ -619,7 +664,7 @@ class AiClient(private val client: OkHttpClient) {
         withExtras: Boolean,
         http: OkHttpClient
     ): RawResponse {
-        val quirks = quirkMap[cooldownKey(provider, model)] ?: defaultQuirks(model)
+        val quirks = quirkMap[cooldownKey(provider, model)] ?: defaultQuirks(provider, model)
         val payload = JSONObject()
             .put("model", model)
             .put("messages", messages)
@@ -660,11 +705,12 @@ class AiClient(private val client: OkHttpClient) {
 
     private companion object {
         const val APP_TITLE = "SaliSecure AutoSender"
-        const val PROBE_LIMIT = 6
-        const val MAX_FREE_CANDIDATES = 4
+        // Probes consume real provider quota; two candidates are enough for resilient selection.
+        const val PROBE_LIMIT = 2
+        const val MAX_FREE_CANDIDATES = 2
         const val MAX_PAID_CANDIDATES = 3
         const val LONG_WAIT_MS = 60_000L
-        const val QUOTA_COOLDOWN_MS = 3L * 60 * 60 * 1000
+        const val QUOTA_COOLDOWN_MS = 24L * 60 * 60 * 1000
     }
 
     suspend fun generate(
@@ -695,7 +741,7 @@ class AiClient(private val client: OkHttpClient) {
             s, bundle, context, aggregate, contactName, style,
             isFollowUp, previousBody, domain, customerReplyText
         )
-        val maxCalls = s.maxAiCallsPerEmail.coerceIn(1, 3)
+        val maxCalls = s.maxAiCallsPerEmail.coerceIn(1, if (s.freeOnlyAi) 2 else 3)
         var calls = 0
         var totalPromptTokens = 0
         var totalCompletionTokens = 0
@@ -1066,7 +1112,7 @@ ${untrustedSourceBoundary()}"""
 
     internal fun shouldSkipProviderForHttpError(provider: AiProvider, message: String): Boolean {
         val normalized = message.lowercase()
-        return "http 401" in normalized || "http 403" in normalized
+        return "http 401" in normalized || "http 402" in normalized || "http 403" in normalized
     }
 
     private suspend fun callModel(
@@ -1093,113 +1139,108 @@ ${untrustedSourceBoundary()}"""
             .callTimeout(120, TimeUnit.SECONDS)
             .build()
 
-        // Free tiers get one more attempt: per-minute limits clear after a short wait
-        val maxAttempts = if (provider.freeTier) 3 else 2
+        // Only retry an explicit short-lived 429. A generic 5xx, malformed 200, or lost
+        // response may follow a processed POST; never resend it blindly and consume more quota.
+        val maxAttempts = if (provider.freeTier) 2 else 1
         var withExtras = true
         var lastError = "${provider.title} پاسخی نداد"
         for (attempt in 0 until maxAttempts) {
-            try {
-                val raw = postChatLearning(provider, cfg, endpoint, model, messages, temp, tokens, withExtras, timedClient)
-
-                // Some gateways (OpenRouter) answer HTTP 200 with {"error": {"code": 429, ...}} and no choices
-                val parsed: JSONObject? =
-                    if (raw.code in 200..299) runCatching { JSONObject(raw.body) }.getOrNull() else null
-                val choicesArr = parsed?.optJSONArray("choices")
-                val hasChoices = choicesArr != null && choicesArr.length() > 0
-                val bodyError = parsed?.optJSONObject("error")
-                val bodyErrorCode = bodyError?.optInt("code", 0) ?: 0
-                val httpCode = if (!hasChoices && bodyErrorCode >= 400) bodyErrorCode else raw.code
-                val errorText = if (httpCode != raw.code) {
-                    bodyError?.optString("message").orEmpty().take(240)
-                } else raw.body.take(240)
-
-                if (httpCode !in 200..299) {
-                    lastError = "${provider.title} HTTP $httpCode: $errorText"
-                    when {
-                        // A param (reasoning_effort...) this model does not accept: retry once without it
-                        httpCode == 400 && withExtras && extraParams(provider, model).isNotEmpty() -> {
-                            withExtras = false
-                            continue
-                        }
-                        httpCode == 429 -> {
-                            val rl = classifyRateLimit(raw.body, raw.retryAfter)
-                            val longWait = (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS
-                            if (rl.daily || longWait) {
-                                markExhausted(provider, model, if (rl.daily) QUOTA_COOLDOWN_MS else (rl.retryAfterMs ?: QUOTA_COOLDOWN_MS))
-                                throw AiQuotaException(lastError, provider, model)
-                            }
-                            if (attempt == maxAttempts - 1) throw AiQuotaException(lastError, provider, model)
-                            delay((rl.retryAfterMs ?: (1500L * (attempt + 1))).coerceIn(1000L, 30_000L))
-                            continue
-                        }
-                        // Prompt larger than this model's free-tier per-minute token limit: skip it for a while
-                        httpCode == 413 -> {
-                            markExhausted(provider, model, 30L * 60 * 1000)
-                            throw AiHttpException(lastError, httpCode)
-                        }
-                        // Non-retryable 4xx: surface the actionable Persian diagnosis
-                        httpCode in 400..499 -> throw AiHttpException(
-                            friendlyHttpError(provider, httpCode, errorText),
-                            httpCode
-                        )
-                        else -> {
-                            delay(1500L * (attempt + 1))
-                            continue
-                        }
-                    }
-                }
-
-                val message = choicesArr?.optJSONObject(0)?.optJSONObject("message")
-                if (message == null) {
-                    lastError = bodyError?.optString("message")?.takeIf { it.isNotBlank() }
-                        ?: "پاسخ مدل فاقد choices بود"
-                    delay(1200L * (attempt + 1))
-                    continue
-                }
-                val contentRaw = contentText(message)
-                val reasoningRaw = listOf("reasoning_content", "reasoning")
-                    .map { if (message.isNull(it)) "" else message.optString(it, "") }
-                    .firstOrNull { it.isNotBlank() }
-                    .orEmpty()
-                // Some reasoning models occasionally place JSON in reasoning when content is empty
-                val content = when {
-                    contentRaw.isNotBlank() -> contentRaw
-                    reasoningRaw.contains("{") && reasoningRaw.contains("\"body\"") -> reasoningRaw
-                    else -> ""
-                }
-                if (content.isBlank()) {
-                    lastError = "پاسخ مدل خالی بود ($model)"
-                    delay(1200L * (attempt + 1))
-                    continue
-                }
-                val usage = parsed?.optJSONObject("usage")
-                return ModelCallOutput(
-                    content = content,
-                    promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0,
-                    completionTokens = usage?.optInt("completion_tokens", 0) ?: 0
-                )
+            val raw = try {
+                postChatLearning(provider, cfg, endpoint, model, messages, temp, tokens, withExtras, timedClient)
             } catch (e: CancellationException) {
-                throw e
-            } catch (e: AiQuotaException) {
-                throw e
-            } catch (e: AiHttpException) {
                 throw e
             } catch (e: IOException) {
                 val diagnosis = friendlyNetworkError(provider, e)
                 if (ApiNetworkDiagnostics.isDefinitelyPreSendFailure(e)) {
-                    // DNS, refused TCP and failed TLS handshakes happen before POST delivery.
-                    // They are safe to fail over to another provider.
                     throw AiPreflightTransportException(diagnosis, e)
                 }
-                // A dropped response after POST may still have been processed by the provider.
-                // Do not blindly retry or fall back to another model/provider and risk duplicate charges.
                 throw AiTransportException(diagnosis, e)
-            } catch (e: Exception) {
-                lastError = (e.message ?: lastError).take(300)
             }
-            delay(1200L * (attempt + 1))
+
+            val parsed: JSONObject? =
+                if (raw.code in 200..299) runCatching { JSONObject(raw.body) }.getOrNull() else null
+            val choicesArr = parsed?.optJSONArray("choices")
+            val hasChoices = choicesArr != null && choicesArr.length() > 0
+            val bodyError = parsed?.optJSONObject("error")
+            val bodyErrorCode = bodyError?.optInt("code", 0) ?: 0
+            val httpCode = if (!hasChoices && bodyErrorCode >= 400) bodyErrorCode else raw.code
+            val errorText = if (httpCode != raw.code) {
+                bodyError?.optString("message").orEmpty().take(240)
+            } else raw.body.take(240)
+
+            if (httpCode !in 200..299) {
+                lastError = "${provider.title} HTTP $httpCode: $errorText"
+                when {
+                    httpCode == 400 && withExtras && extraParams(provider, model).isNotEmpty() -> {
+                        withExtras = false
+                        continue
+                    }
+                    httpCode == 429 -> {
+                        val rl = classifyRateLimit(raw.body, raw.retryAfter)
+                        val longWait = (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS
+                        if (rl.daily || longWait) {
+                            markExhausted(
+                                provider,
+                                model,
+                                if (rl.daily) QUOTA_COOLDOWN_MS else (rl.retryAfterMs ?: QUOTA_COOLDOWN_MS)
+                            )
+                            throw AiQuotaException(lastError, provider, model)
+                        }
+                        val retryMs = rl.retryAfterMs
+                        if (retryMs == null || attempt == maxAttempts - 1) {
+                            markExhausted(provider, model, 60_000L)
+                            throw AiQuotaException(lastError, provider, model)
+                        }
+                        delay(retryMs.coerceIn(1000L, 30_000L))
+                        continue
+                    }
+                    httpCode == 413 -> {
+                        markExhausted(provider, model, 30L * 60 * 1000)
+                        throw AiHttpException(lastError, httpCode)
+                    }
+                    httpCode == 408 || httpCode in 500..599 -> {
+                        throw AiTransportException(
+                            "${friendlyHttpError(provider, httpCode, errorText)} پاسخ پس از ارسال درخواست مبهم است؛ برای جلوگیری از تولید/مصرف تکراری، ارسال مجدد خودکار انجام نشد.",
+                            IOException("Ambiguous HTTP response: $httpCode")
+                        )
+                    }
+                    httpCode in 400..499 -> throw AiHttpException(
+                        friendlyHttpError(provider, httpCode, errorText),
+                        httpCode
+                    )
+                    else -> throw AiHttpException(lastError, httpCode)
+                }
+            }
+
+            val message = choicesArr?.optJSONObject(0)?.optJSONObject("message")
+                ?: throw AiTransportException(
+                    "پاسخ HTTP موفق از ${provider.title} دریافت شد اما ساختار choices معتبر نبود؛ احتمال پردازش درخواست وجود دارد و ارسال مجدد خودکار متوقف شد.",
+                    IOException("Missing choices in successful response")
+                )
+            val contentRaw = contentText(message)
+            val reasoningRaw = listOf("reasoning_content", "reasoning")
+                .map { if (message.isNull(it)) "" else message.optString(it, "") }
+                .firstOrNull { it.isNotBlank() }
+                .orEmpty()
+            val content = when {
+                contentRaw.isNotBlank() -> contentRaw
+                reasoningRaw.contains("{") && reasoningRaw.contains("\"body\"") -> reasoningRaw
+                else -> ""
+            }
+            if (content.isBlank()) {
+                throw AiTransportException(
+                    "پاسخ مدل خالی بود ($model)؛ برای جلوگیری از مصرف تکراری سهمیه، درخواست دوباره ارسال نشد.",
+                    IOException("Empty model content")
+                )
+            }
+            val usage = parsed?.optJSONObject("usage")
+            return ModelCallOutput(
+                content = content,
+                promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0,
+                completionTokens = usage?.optInt("completion_tokens", 0) ?: 0
+            )
         }
-        throw RuntimeException(lastError)
+        throw AiQuotaException(lastError, provider, model)
     }
 
     private fun contentText(message: JSONObject): String {
