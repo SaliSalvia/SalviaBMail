@@ -10,6 +10,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLException
 
 class ApiEndpointPolicyTest {
     @Test
@@ -57,6 +58,7 @@ class ApiEndpointPolicyTest {
         assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(ConnectException("Connection refused")))
         assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SSLHandshakeException("bad certificate")))
         assertTrue(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SocketTimeoutException("connect timed out")))
+        assertFalse(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SSLException("TLS record failure after request")))
         assertFalse(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(SocketTimeoutException("read timed out")))
         assertFalse(ApiNetworkDiagnostics.isDefinitelyPreSendFailure(IOException("connection reset")))
     }
