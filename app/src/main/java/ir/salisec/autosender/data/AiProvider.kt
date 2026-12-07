@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val GOOGLE_CHAT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+const val DEEPSEEK_CHAT_ENDPOINT = "https://api.deepseek.com/chat/completions"
 const val GROQ_CHAT_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 const val OPENROUTER_CHAT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
@@ -159,7 +160,7 @@ object ProviderCatalog {
 
     val presets: List<ProviderPreset> = listOf(
         ProviderPreset("OpenAI", "https://api.openai.com/v1/chat/completions", "sk-...", "https://platform.openai.com/api-keys", false, "gpt-4o-mini"),
-        ProviderPreset("DeepSeek", "https://api.deepseek.com/v1/chat/completions", "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-flash"),
+        ProviderPreset("DeepSeek", DEEPSEEK_CHAT_ENDPOINT, "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-flash"),
         ProviderPreset("Mistral", "https://api.mistral.ai/v1/chat/completions", "...", "https://console.mistral.ai/api-keys", false, "mistral-small-latest"),
         ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false, "grok-4.6"),
         ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", false, "zai-glm-4.7"),
