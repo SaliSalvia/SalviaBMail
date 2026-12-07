@@ -208,6 +208,19 @@ class AiProviderTest {
         )
     }
 
+    @Test fun freeOnlyModelAllowlistRejectsPaidFlagshipsAndAcceptsCurrentFreeChoices() {
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash"))
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash-lite"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-pro"))
+        assertTrue(client.isFreeTierModel(AiProvider.GROQ, "openai/gpt-oss-120b"))
+        assertTrue(client.isFreeTierModel(AiProvider.GROQ, "qwen/qwen3.8-27b"))
+        assertFalse(client.isFreeTierModel(AiProvider.GROQ, "llama-3.3-70b-versatile"))
+        assertTrue(client.isFreeTierModel(AiProvider.OPENROUTER, "openrouter/free"))
+        assertTrue(client.isFreeTierModel(AiProvider.OPENROUTER, "nvidia/nemotron:free"))
+        assertFalse(client.isFreeTierModel(AiProvider.OPENROUTER, "nvidia/nemotron"))
+        assertFalse(client.isFreeTierModel(AiProvider.HCNSEC, "gpt-4o"))
+    }
+
     @Test fun providerAwareFreeRankingPrefersGeminiFlashAndGroqCurrentModels() {
         assertEquals(
             listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"),
