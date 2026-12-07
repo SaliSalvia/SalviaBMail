@@ -163,7 +163,11 @@ class CustomProviderTest {
         assertTrue(client.usesCompletionTokenParam(AiProvider.GROQ, "openai/gpt-oss-120b"))
         assertTrue(client.usesCompletionTokenParam(cerebras, "zai-glm-4.7"))
         assertFalse(client.usesCompletionTokenParam(AiProvider.GOOGLE, "gemini-3.1-flash-lite"))
-        assertFalse(client.usesCompletionTokenParam(AiProvider.fromId("COHERE"), "command-a-plus-05-2026"))
+        val cohere = ProviderCatalog.instantiate(
+            ProviderCatalog.presets.first { it.title == "Cohere" },
+            "COHERE_TEST"
+        ).provider
+        assertFalse(client.usesCompletionTokenParam(cohere, "command-a-plus-05-2026"))
     }
 
     @Test fun catalogEndpointsAndFallbacksMatchCurrentProviderContracts() {
