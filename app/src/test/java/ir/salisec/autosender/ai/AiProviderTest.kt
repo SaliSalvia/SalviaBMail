@@ -1,6 +1,7 @@
 package ir.salisec.autosender.ai
 
 import ir.salisec.autosender.data.AiProvider
+import ir.salisec.autosender.data.DEEPSEEK_CHAT_ENDPOINT
 import ir.salisec.autosender.data.GOOGLE_CHAT_ENDPOINT
 import ir.salisec.autosender.data.GROQ_CHAT_ENDPOINT
 import ir.salisec.autosender.data.OPENROUTER_CHAT_ENDPOINT
@@ -53,6 +54,7 @@ class AiProviderTest {
         assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/models", client.modelsEndpoint(GOOGLE_CHAT_ENDPOINT))
         assertEquals("https://api.groq.com/openai/v1/models", client.modelsEndpoint(GROQ_CHAT_ENDPOINT))
         assertEquals("https://openrouter.ai/api/v1/models", client.modelsEndpoint(OPENROUTER_CHAT_ENDPOINT))
+        assertEquals("https://api.deepseek.com/models", client.modelsEndpoint(DEEPSEEK_CHAT_ENDPOINT))
     }
 
     // ---- provider selection / fallback chain -----------------------------------------------
