@@ -369,7 +369,7 @@ fun SettingsScreen(
                 FilterChip(
                     selected = prov.freeTier,
                     onClick = { updateAddedProvider { p -> p.copy(freeTier = !p.freeTier) } },
-                    label = { Text("سطح رایگان/سهمیه‌دار (تلاش مجدد بیشتر و کنار گذاشتن مدل پرشده)") }
+                    label = { Text("این سرویس واقعاً سهمیه رایگان دارد (بر اساس داشبورد رسمی)") }
                 )
             }
             if (prov.keyUrl.isNotBlank()) {
@@ -463,12 +463,23 @@ fun SettingsScreen(
                     onClick = { s = s.copy(aiFallbackEnabled = !s.aiFallbackEnabled); saved = false },
                     label = { Text("فال‌بک خودکار به پرووایدرهای دیگر") }
                 )
+                FilterChip(
+                    selected = s.freeOnlyAi,
+                    onClick = { s = s.copy(freeOnlyAi = !s.freeOnlyAi); saved = false; aiStatus = null },
+                    label = { Text("فقط APIها و سهمیه‌های رایگان") }
+                )
             }
 
+            if (s.freeOnlyAi) {
+                SubTitle("حالت رایگان فعال است: ارائه‌دهندگان پولی هرگز فراخوانی نمی‌شوند. برای پرووایدر سفارشی فقط وقتی گزینه سهمیه رایگان را روشن کنید که داشبورد رسمی آن واقعاً دسترسی بدون هزینه را تأیید کند. فعال بودن صورتحساب در حساب ارائه‌دهنده می‌تواند خارج از کنترل برنامه هزینه ایجاد کند.")
+            }
+            if (s.freeOnlyAi && !prov.freeTier) {
+                Chip("این پرووایدر در حالت فقط رایگان غیرفعال است؛ Gemini، Groq یا OpenRouter را انتخاب کنید یا حالت رایگان را خاموش کنید.", OrangeWarn)
+            }
             BigButton(
-                text = if (probingAi) "در حال سنجش مدل‌های ${prov.shortName}..." else "سنجش API و انتخاب قوی‌ترین مدل ${if (prov.freeTier) "رایگان " else ""}در دسترس",
+                text = if (probingAi) "در حال سنجش مدل‌های ${prov.shortName}..." else "سنجش API و انتخاب مدل ${if (prov.freeTier) "رایگان " else ""}در دسترس",
                 loading = probingAi,
-                enabled = cfg.key.isNotBlank() && cfg.endpoint.ifBlank { prov.defaultEndpoint }.isNotBlank(),
+                enabled = cfg.key.isNotBlank() && cfg.endpoint.ifBlank { prov.defaultEndpoint }.isNotBlank() && (!s.freeOnlyAi || prov.freeTier),
                 modifier = Modifier.testTag("settings_probe_ai")
             ) {
                 scope.launch {
