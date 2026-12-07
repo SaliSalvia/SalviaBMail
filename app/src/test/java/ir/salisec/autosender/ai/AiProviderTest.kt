@@ -211,9 +211,11 @@ class AiProviderTest {
     }
 
     @Test fun freeOnlyModelAllowlistRejectsPaidFlagshipsAndAcceptsCurrentFreeChoices() {
-        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash"))
-        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash-lite"))
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-3.8-flash"))
+        assertTrue(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-3.5-flash-lite"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-flash"))
         assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-2.5-pro"))
+        assertFalse(client.isFreeTierModel(AiProvider.GOOGLE, "gemini-4-hydrogen"))
         assertTrue(client.isFreeTierModel(AiProvider.GROQ, "openai/gpt-oss-120b"))
         assertTrue(client.isFreeTierModel(AiProvider.GROQ, "qwen/qwen3.8-27b"))
         assertFalse(client.isFreeTierModel(AiProvider.GROQ, "llama-3.3-70b-versatile"))
@@ -223,11 +225,17 @@ class AiProviderTest {
         assertFalse(client.isFreeTierModel(AiProvider.HCNSEC, "gpt-4o"))
     }
 
+    @Test fun sharedOpenRouterFreeQuotaCooldownAppliesToEveryModelId() {
+        client.markProviderExhausted(AiProvider.OPENROUTER, 60_000L)
+        assertTrue(client.isProviderCoolingDown(AiProvider.OPENROUTER))
+        assertFalse(client.isProviderCoolingDown(AiProvider.GROQ))
+    }
+
     @Test fun providerAwareFreeRankingPrefersGeminiFlashAndGroqCurrentModels() {
         assertEquals(
-            listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"),
+            listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"),
             client.rankModels(
-                listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
+                listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"),
                 AiProvider.GOOGLE
             )
         )
