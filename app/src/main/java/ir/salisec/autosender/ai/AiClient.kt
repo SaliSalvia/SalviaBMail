@@ -84,6 +84,8 @@ class AiQuotaException(message: String, val provider: AiProvider, val model: Str
 private class AiHttpException(message: String, val code: Int) : RuntimeException(message)
 /** A POST failed at the transport layer; delivery to the AI provider may be ambiguous. */
 private class AiTransportException(message: String, cause: Throwable) : RuntimeException(message, cause)
+/** DNS/TCP/TLS failures known to happen before the request can reach the provider. */
+private class AiPreflightTransportException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
 /**
  * OpenAI-compatible maximum-conversion B2B copy engine. One client serves every [AiProvider]
@@ -761,6 +763,11 @@ class AiClient(private val client: OkHttpClient) {
                     break@providerLoop
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AiPreflightTransportException) {
+                    // The failure is known to have happened before HTTP reached this provider.
+                    // Skip its remaining models and safely continue with the next configured provider.
+                    lastDraftError = e
+                    continue@providerLoop
                 } catch (e: AiTransportException) {
                     // The provider may have processed the POST before the response was lost.
                     // Do not try another model/provider and risk duplicate generation charges.
@@ -792,6 +799,8 @@ class AiClient(private val client: OkHttpClient) {
                 callModel(s, usedProvider, criticMessages, reviewModel.ifBlank { activeModel }, 0.4, 2800)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: AiPreflightTransportException) {
+                null
             } catch (_: AiTransportException) {
                 null
             } catch (_: Exception) {
@@ -800,6 +809,8 @@ class AiClient(private val client: OkHttpClient) {
                         callModel(s, usedProvider, criticMessages, activeModel, 0.4, 2800)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (_: AiPreflightTransportException) {
+                        null
                     } catch (_: AiTransportException) {
                         null
                     } catch (_: Exception) { null }
@@ -1174,9 +1185,15 @@ ${untrustedSourceBoundary()}"""
             } catch (e: AiHttpException) {
                 throw e
             } catch (e: IOException) {
+                val diagnosis = friendlyNetworkError(provider, e)
+                if (ApiNetworkDiagnostics.isDefinitelyPreSendFailure(e)) {
+                    // DNS, refused TCP and failed TLS handshakes happen before POST delivery.
+                    // They are safe to fail over to another provider.
+                    throw AiPreflightTransportException(diagnosis, e)
+                }
                 // A dropped response after POST may still have been processed by the provider.
                 // Do not blindly retry or fall back to another model/provider and risk duplicate charges.
-                throw AiTransportException(friendlyNetworkError(provider, e), e)
+                throw AiTransportException(diagnosis, e)
             } catch (e: Exception) {
                 lastError = (e.message ?: lastError).take(300)
             }
