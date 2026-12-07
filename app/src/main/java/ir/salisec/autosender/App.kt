@@ -269,6 +269,7 @@ class App : Application() {
         db.companyCacheDao().clearAll()
         db.pdfCacheDao().clearAll()
         prefs.clear()
+        NetworkCompat.enabled = false
         enricher.clearCache()
         session.reset()
         session.deliverability.value = null
