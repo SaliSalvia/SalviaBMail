@@ -54,6 +54,8 @@ data class Settings(
     // CA certificates (many Iranian VPN/proxy setups terminate TLS with such a cert).
     // Default remains off: only system CAs are trusted.
     val trustUserCas: Boolean = false,
+    // Plain HTTP is opt-in for local/test endpoints; HTTPS remains the default for all APIs.
+    val allowInsecureHttpApis: Boolean = false,
     // sending: BREVO_API or SMTP
     val sendMode: String = "BREVO_API",
     val brevoKey: String = "",
@@ -276,6 +278,7 @@ class Prefs(context: Context) {
         youCount = sp.getInt("youCount", 6).coerceIn(1, 10),
         youVerified = sp.getBoolean("youVerified", false),
         trustUserCas = sp.getBoolean("trustUserCas", false),
+        allowInsecureHttpApis = sp.getBoolean("allowInsecureHttpApis", false),
         sendMode = sp.getString("sendMode", "BREVO_API")!!,
         brevoKey = sp.getString("brevoKey", "")!!,
         smtpHost = sp.getString("smtpHost", "")!!,
@@ -332,6 +335,7 @@ class Prefs(context: Context) {
             .putInt("youCount", s.youCount.coerceIn(1, 10))
             .putBoolean("youVerified", s.youVerified)
             .putBoolean("trustUserCas", s.trustUserCas)
+            .putBoolean("allowInsecureHttpApis", s.allowInsecureHttpApis)
             .putString("sendMode", s.sendMode)
             .putString("brevoKey", s.brevoKey.trim())
             .putString("smtpHost", s.smtpHost.trim())

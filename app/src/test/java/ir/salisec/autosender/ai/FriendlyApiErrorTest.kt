@@ -18,10 +18,13 @@ class FriendlyApiErrorTest {
     }
 
     @Test
-    fun geoBlockedIpIsExplained() {
-        val msg = friendlyHttpError(AiProvider.GROQ, 403, """{"error":{"message":"Forbidden"}}""")
-        assertTrue(msg.contains("IP"))
-        assertTrue(msg.contains("VPN"))
+    fun genericForbiddenIsNotMisclassifiedAsGeoBlock() {
+        val generic = friendlyHttpError(AiProvider.GROQ, 403, "Forbidden")
+        assertTrue(generic.contains("HTTP 403"))
+        assertTrue(generic.contains("IP"))
+        assertTrue(!generic.contains("موقعیت یا IP"))
+        val geo = friendlyHttpError(AiProvider.GROQ, 403, "country not supported")
+        assertTrue(geo.contains("موقعیت یا IP"))
     }
 
     @Test

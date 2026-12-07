@@ -3,6 +3,7 @@ package ir.salisec.autosender.mail
 import ir.salisec.autosender.data.OutgoingMessage
 import ir.salisec.autosender.data.PrivacyRedactor
 import ir.salisec.autosender.data.Settings
+import ir.salisec.autosender.net.ApiNetworkDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -48,10 +49,11 @@ internal fun mapBrevoFailureToException(code: Int, body: String): RuntimeExcepti
     if (code == 400 && providerCode == "duplicate_parameter") return DuplicateSendException()
 
     val clean = PrivacyRedactor.redact(body).take(300)
+    val diagnosis = ApiNetworkDiagnostics.friendlyHttpError("Brevo", code, clean)
     return if (code == 408 || code >= 500) {
-        AmbiguousSendException("Brevo $code: $clean")
+        AmbiguousSendException(diagnosis)
     } else {
-        RuntimeException("Brevo $code: $clean")
+        RuntimeException(diagnosis)
     }
 }
 
@@ -122,7 +124,9 @@ class BrevoSender(private val client: OkHttpClient) : MailSender {
         } catch (e: AmbiguousSendException) {
             throw e
         } catch (e: IOException) {
-            throw AmbiguousSendException(PrivacyRedactor.redact(e.message))
+            // HTTP POST may have been accepted before the response was lost. Keep the
+            // existing UNCERTAIN queue semantics and expose the actual transport category.
+            throw AmbiguousSendException(ApiNetworkDiagnostics.friendlyNetworkError("Brevo", e))
         }
     }
 }

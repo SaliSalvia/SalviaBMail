@@ -6,6 +6,8 @@ import ir.salisec.autosender.data.CompanyContext
 import ir.salisec.autosender.data.ProviderConfig
 import ir.salisec.autosender.data.ReportBundle
 import ir.salisec.autosender.data.Settings
+import ir.salisec.autosender.net.ApiEndpointPolicy
+import ir.salisec.autosender.net.ApiNetworkDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -17,12 +19,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLException
 
 data class ModelProbeResult(
     val selectedModel: String,
@@ -72,42 +70,22 @@ private class ProbeOutcome(
  * fails (TLS interception, DNS block, timeout, quota, geo/IP block) instead of a
  * bare technical exception.
  */
-internal fun friendlyNetworkError(provider: AiProvider, e: Throwable): String {
-    val message = e.message.orEmpty()
-    return when {
-        e is SSLException || message.contains("SSL", true) || message.contains("handshake", true) ->
-            "ارتباط TLS با ${provider.title} برقرار نشد. تاریخ و ساعت گوشی را درست کنید؛ اگر VPN/پروکسی وسط ارتباط است، «حالت سازگاری شبکه» را در تنظیمات فعال کنید یا نود VPN را عوض کنید."
-        e is UnknownHostException || message.contains("resolve host", true) || message.contains("Unable to resolve", true) ->
-            "دامنه ${provider.title} قابل شناسایی نشد (خطای DNS). اینترنت گوشی را چک کنید؛ اگر فقط همین سرویس خطا می‌دهد، احتمالاً دامنه برای IP شما مسدود است — با VPN روشن امتحان کنید."
-        e is SocketTimeoutException || e is ConnectException || e is IOException ->
-            "اتصال به ${provider.title} برقرار نشد؛ اینترنت/VPN/پروکسی را بررسی کنید (${message.take(80)})"
-        else -> message.take(220).ifBlank { "خطای نامشخص در ارتباط با ${provider.title}" }
-    }
-}
+internal fun friendlyNetworkError(provider: AiProvider, e: Throwable): String =
+    ApiNetworkDiagnostics.friendlyNetworkError(provider.title, e)
 
-/** HTTP-status-level diagnosis (see [friendlyNetworkError] for I/O-level errors).
- *  Every message embeds "HTTP <code>" — callers (e.g. [AiClient.shouldSkipProviderForHttpError])
- *  match on that token. */
-internal fun friendlyHttpError(provider: AiProvider, code: Int, body: String): String {
-    val l = body.lowercase()
-    return when {
-        code == 401 -> "کلید API ${provider.title} نامعتبر یا باطل شده است (HTTP 401)؛ کلید جدید بسازید و دوباره وارد کنید."
-        code == 402 -> "اعتبار حساب ${provider.title} کافی نیست (HTTP 402)؛ حساب را شارژ کنید."
-        code == 403 && (l.contains("location") || l.contains("country") || l.contains("region") ||
-            l.contains("blocked") || l.contains("forbidden") || l.trim().isEmpty()) ->
-            "${provider.title} دسترسی از IP فعلی شما را نمی‌پذیرد (HTTP 403؛ تحریم یا مسدودسازی IP ایران/سرور VPN). نود VPN را تغییر دهید، VPN را خاموش/روشن کنید یا از پرووایدر دیگری استفاده کنید."
-        code == 403 -> "دسترسی رد شد (HTTP 403)؛ کلید ممکن است اجازهٔ این مدل را نداشته باشد. ${body.take(120)}"
-        code == 429 -> "محدودیت تعداد درخواست‌ها فعال است (HTTP 429)؛ چند لحظه بعد دوباره امتحان کنید."
-        code in 500..599 -> "سرویس ${provider.title} موقتاً دچار مشکل است (HTTP $code)؛ بعداً دوباره امتحان کنید یا پرووایدر جایگزین را فعال کنید."
-        else -> "${provider.title} خطای HTTP $code داد: ${body.take(160)}"
-    }
-}
+/** HTTP status diagnosis shared with the transport layer. */
+internal fun friendlyHttpError(provider: AiProvider, code: Int, body: String): String =
+    ApiNetworkDiagnostics.friendlyHttpError(provider.title, code, body)
 
 /** A provider said its (free-tier) quota for this model is used up; never retried on the same model. */
 class AiQuotaException(message: String, val provider: AiProvider, val model: String) : RuntimeException(message)
 
 /** Non-retryable 4xx (bad key, bad request...). The message always contains "HTTP <code>". */
 private class AiHttpException(message: String, val code: Int) : RuntimeException(message)
+/** A POST failed at the transport layer; delivery to the AI provider may be ambiguous. */
+private class AiTransportException(message: String, cause: Throwable) : RuntimeException(message, cause)
+/** DNS/TCP/TLS failures known to happen before the request can reach the provider. */
+private class AiPreflightTransportException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
 /**
  * OpenAI-compatible maximum-conversion B2B copy engine. One client serves every [AiProvider]
@@ -213,7 +191,13 @@ class AiClient(private val client: OkHttpClient) {
         }
         try {
             val endpoint = resolveChatEndpoint(provider, cfg)
+            ApiEndpointPolicy.validationError(endpoint, s.allowInsecureHttpApis)?.let {
+                return@withContext Result.failure(IllegalArgumentException(it))
+            }
             val modelsUrl = cfg.modelsUrl.trim().ifBlank { modelsEndpoint(endpoint) }
+            ApiEndpointPolicy.validationError(modelsUrl, s.allowInsecureHttpApis)?.let {
+                return@withContext Result.failure(IllegalArgumentException("Endpoint فهرست مدل‌ها: " + it))
+            }
             val reqBuilder = Request.Builder()
                 .url(modelsUrl)
                 .applyProviderHeaders(provider, cfg)
@@ -305,6 +289,7 @@ class AiClient(private val client: OkHttpClient) {
                     winnerLatency = System.currentTimeMillis() - t0
                     break
                 }
+                if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
                     if (out.daily) markExhausted(provider, candidate)
@@ -315,6 +300,11 @@ class AiClient(private val client: OkHttpClient) {
 
             if (winner == null) {
                 val last = lastOutcome
+                // A transport failure (code 0) is not a successful model discovery. Returning
+                // an unverified candidate here used to hide DNS/TLS/TCP failures from the UI.
+                if (last != null && last.code == 0 && last.message.isNotBlank()) {
+                    return@withContext Result.failure(RuntimeException(last.message))
+                }
                 if (last != null && (last.code == 401 || last.code == 403)) {
                     return@withContext Result.failure(
                         RuntimeException(
@@ -388,6 +378,10 @@ class AiClient(private val client: OkHttpClient) {
             }
             else -> ProbeOutcome(false, raw.code, false, raw.body.take(160))
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: IOException) {
+        ProbeOutcome(false, 0, false, friendlyNetworkError(provider, e))
     } catch (e: Exception) {
         ProbeOutcome(false, 0, false, e.message.orEmpty().take(160))
     }
@@ -769,6 +763,15 @@ class AiClient(private val client: OkHttpClient) {
                     break@providerLoop
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AiPreflightTransportException) {
+                    // The failure is known to have happened before HTTP reached this provider.
+                    // Skip its remaining models and safely continue with the next configured provider.
+                    lastDraftError = e
+                    continue@providerLoop
+                } catch (e: AiTransportException) {
+                    // The provider may have processed the POST before the response was lost.
+                    // Do not try another model/provider and risk duplicate generation charges.
+                    throw e
                 } catch (e: Exception) {
                     lastDraftError = e
                     // Bad API key: no other model of THIS provider can succeed, but another provider might
@@ -796,12 +799,20 @@ class AiClient(private val client: OkHttpClient) {
                 callModel(s, usedProvider, criticMessages, reviewModel.ifBlank { activeModel }, 0.4, 2800)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: AiPreflightTransportException) {
+                null
+            } catch (_: AiTransportException) {
+                null
             } catch (_: Exception) {
                 if (reviewModel != activeModel) {
                     try {
                         callModel(s, usedProvider, criticMessages, activeModel, 0.4, 2800)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (_: AiPreflightTransportException) {
+                        null
+                    } catch (_: AiTransportException) {
+                        null
                     } catch (_: Exception) { null }
                 } else null
             }
@@ -1070,6 +1081,9 @@ ${untrustedSourceBoundary()}"""
         if (cfg.key.isBlank()) throw RuntimeException("کلید ${provider.title} در تنظیمات وارد نشده است")
         if (model.isBlank()) throw RuntimeException("مدلی برای ${provider.title} مشخص نشده؛ «سنجش API» را بزنید یا نام مدل را دستی وارد کنید")
         val endpoint = resolveChatEndpoint(provider, cfg)
+        ApiEndpointPolicy.validationError(endpoint, s.allowInsecureHttpApis)?.let {
+            throw IllegalArgumentException(it)
+        }
         val temp = effectiveTemperature(provider, model, temperature)
         val tokens = effectiveMaxTokens(provider, model, maxTokens)
         val timedClient = client.newBuilder()
@@ -1170,6 +1184,16 @@ ${untrustedSourceBoundary()}"""
                 throw e
             } catch (e: AiHttpException) {
                 throw e
+            } catch (e: IOException) {
+                val diagnosis = friendlyNetworkError(provider, e)
+                if (ApiNetworkDiagnostics.isDefinitelyPreSendFailure(e)) {
+                    // DNS, refused TCP and failed TLS handshakes happen before POST delivery.
+                    // They are safe to fail over to another provider.
+                    throw AiPreflightTransportException(diagnosis, e)
+                }
+                // A dropped response after POST may still have been processed by the provider.
+                // Do not blindly retry or fall back to another model/provider and risk duplicate charges.
+                throw AiTransportException(diagnosis, e)
             } catch (e: Exception) {
                 lastError = (e.message ?: lastError).take(300)
             }

@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-      All configured endpoints (Brevo, hcnsec, Google AI Studio, Groq, OpenRouter, user-added AI providers, You.com) must be HTTPS. Cleartext is
-      disabled so a mistyped http:// endpoint fails closed instead of leaking
-      API keys and recipient data in plaintext.
+      Android must allow cleartext at the platform layer so an explicitly opted-in
+      local/test HTTP endpoint (for example a LAN-hosted OpenAI-compatible runtime)
+      can be reached. App-level ApiEndpointPolicy blocks HTTP by default and only
+      permits it after the user deliberately enables the warning-bearing setting.
+      All built-in cloud integrations use HTTPS; never put production API keys or
+      customer/report data on an untrusted cleartext network.
     -->
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

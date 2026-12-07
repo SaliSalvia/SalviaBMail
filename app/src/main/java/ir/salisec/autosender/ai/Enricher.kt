@@ -4,6 +4,8 @@ import ir.salisec.autosender.data.CompanyCacheDao
 import ir.salisec.autosender.data.CompanyCacheEntity
 import ir.salisec.autosender.data.CompanyContext
 import ir.salisec.autosender.data.Settings
+import ir.salisec.autosender.net.ApiEndpointPolicy
+import ir.salisec.autosender.net.ApiNetworkDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,6 +42,9 @@ class Enricher(
     /** Verifies You.com API connectivity & key validity from Settings. */
     suspend fun testConnection(s: Settings): Result<String> = withContext(Dispatchers.IO) {
         if (s.youKey.isBlank()) return@withContext Result.failure(IllegalStateException("کلید API سایت You.com وارد نشده است"))
+        ApiEndpointPolicy.validationError(s.youEndpoint, s.allowInsecureHttpApis)?.let {
+            return@withContext Result.failure(IllegalArgumentException(it))
+        }
         try {
             val payload = JSONObject()
                 .put("query", "cybersecurity business website")
@@ -61,11 +66,15 @@ class Enricher(
                 val dt = System.currentTimeMillis() - t0
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("خطای You.com HTTP ${resp.code}: ${raw.take(120)}"))
+                    return@withContext Result.failure(
+                        RuntimeException(ApiNetworkDiagnostics.friendlyHttpError("You.com", resp.code, raw))
+                    )
                 }
                 val parsed = parse(raw)
                 Result.success("اتصال برقرار است (${dt}ms)" + if (parsed.first.isNotBlank()) " ✓" else "")
             }
+        } catch (e: java.io.IOException) {
+            Result.failure(RuntimeException(ApiNetworkDiagnostics.friendlyNetworkError("You.com", e), e))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -305,6 +314,9 @@ class Enricher(
         .replace("&#x200c;", "\u200C")
 
     private fun runSearch(s: Settings, query: String): Pair<String, List<String>>? = try {
+        ApiEndpointPolicy.validationError(s.youEndpoint, s.allowInsecureHttpApis)?.let {
+            throw IllegalArgumentException(it)
+        }
         val payload = JSONObject()
             .put("query", query)
             .put("count", s.youCount.coerceIn(1, 10))

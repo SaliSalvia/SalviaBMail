@@ -26,7 +26,15 @@ issues, tests, documentation, or exported build artifacts.
 
 ## Custom endpoint requirements
 
-Use HTTPS endpoints with a valid public TLS certificate. A custom endpoint receives the configured API key and report context, so verify its operator, data handling, and terms before use. Avoid internal/private URLs and never configure extra headers with secrets beyond the intended provider credentials. The app does not promise that arbitrary OpenAI-compatible APIs have identical semantics, privacy, rate limits, or idempotency.
+Custom AI endpoints implement the OpenAI-compatible **Chat Completions** contract (`POST .../chat/completions`, JSON `messages`, and a `choices[0].message` response). Model discovery at `GET .../models` is best-effort; when it is unavailable, the app can probe the selected/fallback model directly. This is a protocol contract, not a promise that every vendor-native API (for example, Anthropic Messages or arbitrary REST/GraphQL schemas) is interchangeable.
+
+Use HTTPS with a valid certificate for production. HTTP is supported only after the user explicitly enables **Allow cleartext HTTP APIs** in network settings; this is intended for local/LAN inference servers and test endpoints. HTTP exposes API keys, prompts, report evidence and other request data to network observers. Never use it on an untrusted network or for production credentials. URL-embedded credentials are rejected; use the API-key/auth-header fields instead. Custom authentication headers and additional headers are supported.
+
+Under normal operation the app keeps OkHttp's native Android TLS socket factory; it does not install a custom SSL socket factory globally. The optional user-CA compatibility layer is constructed only when explicitly enabled at app startup. A change from off to on requires a full app restart; a construction failure is surfaced in Settings.
+
+The application uses Android's normal network stack through OkHttp, including the active system VPN, system DNS and ProxySelector. It does not force a VPN, bypass Android routing, disable TLS hostname verification, or accept invalid certificates. HTTPS-to-HTTP downgrade redirects are disabled centrally. A certificate-based TLS interception proxy requires the corresponding CA to be installed and the explicit compatibility option to be enabled. HTTP status and DNS/TLS/TCP/timeout failures are reported separately. DNS resolution failures, refused TCP connections and TLS handshakes are classified as definite pre-send failures and may safely fall back to another configured provider. Generic connection resets and response/read timeouts remain ambiguous after POST and do not trigger blind provider fallback.
+
+The app does not promise that arbitrary OpenAI-compatible APIs have identical model catalogs, parameter support, privacy, rate limits, billing, or idempotency. Provider-specific authentication and request/response semantics must still match the selected endpoint.
 
 ## Verification
 

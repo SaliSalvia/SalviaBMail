@@ -397,7 +397,7 @@ fun SettingsScreen(
                 updateCfg { c -> c.copy(key = v, verified = false) }
             }
             LabeledField(
-                if (prov.custom) "آدرس Endpoint (فقط HTTPS؛ آدرس کامل chat/completions یا پایهٔ /v1)" else "آدرس Endpoint",
+                if (prov.custom) "آدرس Endpoint (HTTPS یا HTTP؛ مسیر کامل chat/completions یا پایهٔ /v1)" else "آدرس Endpoint",
                 cfg.endpoint,
                 placeholder = prov.defaultEndpoint,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
@@ -405,7 +405,11 @@ fun SettingsScreen(
                 updateCfg { c -> c.copy(endpoint = v, verified = false) }
             }
             if (cfg.endpoint.trim().startsWith("http://", ignoreCase = true)) {
-                Chip("فقط HTTPS پشتیبانی می‌شود؛ آدرس http:// توسط اندروید مسدود است.", RedErr)
+                if (s.allowInsecureHttpApis) {
+                    Chip("HTTP ساده فعال است؛ کلید API و داده‌ها بدون رمزنگاری ارسال می‌شوند.", OrangeWarn)
+                } else {
+                    Chip("این Endpoint از HTTP استفاده می‌کند و تا زمان فعال‌سازی اجازه HTTP در تنظیمات شبکه مسدود خواهد بود.", RedErr)
+                }
             }
             if (prov.custom) {
                 FilterChip(
@@ -979,10 +983,14 @@ fun SettingsScreen(
         Section(
             header = "۷. حالت سازگاری شبکه (VPN / پروکسی)",
             icon = Icons.Default.VpnKey,
-            badge = if (s.trustUserCas) "فعال" else "خاموش (پیش‌فرض امن)",
+            badge = when {
+                s.trustUserCas && !NetworkCompat.compatibilitySocketFactoryInstalled -> "نیازمند راه‌اندازی مجدد"
+                s.trustUserCas -> "فعال"
+                else -> "خاموش (پیش‌فرض امن)"
+            },
             badgeColor = if (s.trustUserCas) OrangeWarn else MaterialTheme.colorScheme.primary
         ) {
-            SubTitle("اگر همهٔ APIها همزمان خطای SSL/TLS می‌دهند، احتمالاً VPN یا پروکسی شما ارتباط را با گواهی کاربر قطع می‌کند. با فعال‌کردن این حالت، برنامه به گواهی‌های نصب‌شدهٔ کاربر هم اعتماد می‌کند.")
+            SubTitle("این گزینه فقط زمانی لازم است که گواهی HTTPS مقصد توسط یک CA نصب‌شده روی گوشی صادر شده باشد. مسیر عادی برنامه از TLS بومی Android/OkHttp استفاده می‌کند و نیازی به روشن‌کردن این گزینه برای VPN معمولی نیست.")
             FilterChip(
                 selected = s.trustUserCas,
                 onClick = {
@@ -994,7 +1002,30 @@ fun SettingsScreen(
                 },
                 label = { Text("اعتماد به گواهی‌های نصب‌شدهٔ کاربر (برای VPN/پروکسی فیلترشکن)") }
             )
-            SubTitle("این حالت امنیت اتصال را کمی کاهش می‌دهد (یک گواهی نصب‌شده توسط هر کسی با دسترسی به گوشی می‌تواند ترافیک را ببیند). فقط در صورت خطای SSL روی همهٔ سرویس‌ها فعالش کنید. سرویس‌های دیگر برنامه (You.com، Brevo، IMAP/SMTP) هم از همین تنظیم پیروی می‌کنند.")
+            SubTitle("اعتبارسنجی گواهی و نام میزبان همچنان اجباری است؛ هیچ بررسی TLS غیرفعال نمی‌شود. روشن‌کردن این گزینه برای یک نصب جدیدِ CA در مسیر HTTPS، پس از بستن کامل و اجرای دوباره برنامه اعمال می‌شود. خاموش‌کردن گزینه، اعتماد به CA کاربر را در اتصال سازگاری موجود فوراً غیرفعال می‌کند.")
+            if (s.trustUserCas && !NetworkCompat.compatibilitySocketFactoryInstalled) {
+                Chip("این گزینه ذخیره شده است؛ برای اعمال روی اتصال‌های شبکه، برنامه را کامل ببندید و دوباره اجرا کنید.", OrangeWarn)
+            }
+            if (s.trustUserCas) {
+                NetworkCompat.initializationError?.let { error ->
+                    Chip("لایه سازگاری TLS ساخته نشد: " + error, RedErr)
+                }
+            }
+            FilterChip(
+                selected = s.allowInsecureHttpApis,
+                onClick = {
+                    val next = s.copy(allowInsecureHttpApis = !s.allowInsecureHttpApis)
+                    app.prefs.save(next)
+                    s = next
+                    saved = true
+                },
+                label = { Text("اجازه HTTP ساده برای APIهای محلی/آزمایشی") }
+            )
+            if (s.allowInsecureHttpApis) {
+                SubTitle("هشدار امنیتی: HTTP رمزنگاری ندارد. کلیدهای API، promptها و داده‌های گزارش ممکن است در شبکه قابل مشاهده باشند. فقط برای localhost/LAN یا محیط آزمایشی استفاده کنید؛ برای سرویس واقعی HTTPS را انتخاب کنید.")
+            } else {
+                SubTitle("HTTP به‌صورت پیش‌فرض مسدود است. برای endpointهای محلی مثل Ollama می‌توانید اجازه را صریحاً فعال کنید؛ APIهای اینترنتی را با HTTPS نگه دارید.")
+            }
         }
 
         BigButton(
