@@ -159,16 +159,16 @@ object ProviderCatalog {
 
     val presets: List<ProviderPreset> = listOf(
         ProviderPreset("OpenAI", "https://api.openai.com/v1/chat/completions", "sk-...", "https://platform.openai.com/api-keys", false, "gpt-4o-mini"),
-        ProviderPreset("DeepSeek", "https://api.deepseek.com/v1/chat/completions", "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-chat"),
+        ProviderPreset("DeepSeek", "https://api.deepseek.com/v1/chat/completions", "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-flash"),
         ProviderPreset("Mistral", "https://api.mistral.ai/v1/chat/completions", "...", "https://console.mistral.ai/api-keys", false, "mistral-small-latest"),
-        ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false),
-        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", false),
-        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", false),
-        ProviderPreset("Together AI", "https://api.together.xyz/v1/chat/completions", "...", "https://api.together.ai/settings/api-keys", false),
-        ProviderPreset("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "...", "https://deepinfra.com/dash/api_keys", false),
-        ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false),
-        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", false),
-        ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false),
+        ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false, "grok-4.6"),
+        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", false, "zai-glm-4.7"),
+        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", false, "GLM-5.3"),
+        ProviderPreset("Together AI", "https://api.together.ai/v1/chat/completions", "...", "https://api.together.ai/settings/api-keys", false, "Qwen/Qwen3.5-9B"),
+        ProviderPreset("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "...", "https://deepinfra.com/dash/api_keys", false, "deepseek-ai/DeepSeek-V4-Flash-0731"),
+        ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false, "accounts/fireworks/models/muse-spark-open"),
+        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", false, "deepseek-ai/deepseek-v4-flash"),
+        ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false, "meta-llama/Meta-Llama-3-8B-Instruct"),
         ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false, "command-a-plus-05-2026")
     )
 
