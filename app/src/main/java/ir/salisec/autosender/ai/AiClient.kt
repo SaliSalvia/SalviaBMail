@@ -232,7 +232,9 @@ class AiClient(private val client: OkHttpClient) {
                 modelsFailure = e.message?.take(200) ?: "خطا در دریافت لیست مدل‌ها"
             }
 
-            var ranked = if (modelsFailure == null) rankModels(parseModelList(provider, rawModels), provider) else emptyList()
+            var ranked = if (modelsFailure == null) rankModels(parseModelList(provider, rawModels), provider)
+                .filter { !s.freeOnlyAi || isFreeTierModel(provider, it) }
+            else emptyList()
             // OpenRouter's official free router avoids stale model IDs and selects a currently
             // available free chat model dynamically. Keep concrete :free variants as fallback.
             if (provider == AiProvider.OPENROUTER) {
@@ -240,10 +242,10 @@ class AiClient(private val client: OkHttpClient) {
                 if (ranked.isNotEmpty()) modelsFailure = null
             }
             if (modelsFailure == null && ranked.isEmpty()) {
-                modelsFailure = if (provider == AiProvider.OPENROUTER) {
-                    "هیچ مدل رایگان (:free) فعالی در این کلید پیدا نشد"
-                } else {
-                    "هیچ مدل متنی فعالی در این کلید پیدا نشد"
+                modelsFailure = when {
+                    provider == AiProvider.OPENROUTER -> "هیچ مدل رایگان سازگار فعالی در این کلید پیدا نشد"
+                    s.freeOnlyAi -> "هیچ مدل سازگار با سهمیه رایگان در این کلید پیدا نشد"
+                    else -> "هیچ مدل متنی فعالی در این کلید پیدا نشد"
                 }
             }
 
@@ -271,7 +273,7 @@ class AiClient(private val client: OkHttpClient) {
                             )
                         )
                     }
-                    if (out.code == 401 || out.code == 403) {
+                    if (out.code == 401 || out.code == 402 || out.code == 403) {
                         return@withContext Result.failure(
                             RuntimeException(
                                 friendlyHttpError(provider, out.code, out.message) +
@@ -312,7 +314,7 @@ class AiClient(private val client: OkHttpClient) {
                     }
                 }
                 // Bad key: no other model of this provider can succeed
-                if (out.code == 401 || out.code == 403) break
+                if (out.code == 401 || out.code == 402 || out.code == 403) break
             }
 
             if (winner == null) {
@@ -322,7 +324,7 @@ class AiClient(private val client: OkHttpClient) {
                 if (last != null && last.code == 0 && last.message.isNotBlank()) {
                     return@withContext Result.failure(RuntimeException(last.message))
                 }
-                if (last != null && (last.code == 401 || last.code == 403)) {
+                if (last != null && (last.code == 401 || last.code == 402 || last.code == 403)) {
                     return@withContext Result.failure(
                         RuntimeException(
                             friendlyHttpError(provider, last.code, last.message) +
@@ -469,6 +471,21 @@ class AiClient(private val client: OkHttpClient) {
                 .thenByDescending { modelCapabilityScore(it) }
                 .thenBy { it }
         )
+
+    /** Models eligible for the built-in no-cost quota path. Custom free providers are user-attested. */
+    internal fun isFreeTierModel(provider: AiProvider, model: String): Boolean {
+        val id = model.lowercase()
+        return when (provider) {
+            AiProvider.GOOGLE -> ("flash" in id || "gemma" in id) && "preview" !in id
+            AiProvider.GROQ -> id in setOf(
+                "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "qwen/qwen3.8-27b"
+            )
+            AiProvider.OPENROUTER -> id == "openrouter/free" || id.endsWith(":free")
+            else -> provider.freeTier
+        }
+    }
 
     private fun freeTierPriority(provider: AiProvider, model: String): Int {
         val id = model.lowercase()
@@ -757,8 +774,8 @@ class AiClient(private val client: OkHttpClient) {
 
         providerLoop@ for (prov in chain) {
             val cfg = s.config(prov)
-            var model = cfg.model.trim()
-            var known = cfg.availableList()
+            var model = cfg.model.trim().takeIf { !s.freeOnlyAi || isFreeTierModel(prov, it) }.orEmpty()
+            var known = cfg.availableList().filter { !s.freeOnlyAi || isFreeTierModel(prov, it) }
             var review = cfg.reviewModel.trim()
 
             if (model.isBlank() || (s.autoSelectBestModel && !cfg.verified)) {
