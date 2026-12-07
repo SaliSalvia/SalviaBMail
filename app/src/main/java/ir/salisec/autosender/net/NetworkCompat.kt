@@ -54,8 +54,10 @@ object NetworkCompat {
                 delegate.checkServerTrusted(chain, authType)
             }
 
-            override fun getAcceptedIssuers(): Array<X509Certificate> =
-                inclusive?.acceptedIssuers ?: secure.acceptedIssuers
+            override fun getAcceptedIssuers(): Array<X509Certificate> {
+                val delegate = if (enabled && inclusive != null) inclusive else secure
+                return delegate.acceptedIssuers
+            }
         }
     }
 
