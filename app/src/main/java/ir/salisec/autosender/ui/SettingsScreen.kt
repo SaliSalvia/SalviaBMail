@@ -533,7 +533,7 @@ fun SettingsScreen(
             }
 
             LabeledField(
-                label = "حداکثر پاس کیفیت برای هر ایمیل (۳ = بالاترین کیفیت؛ با سهمیه رایگان ۱ یا ۲ توصیه می‌شود)",
+                label = "حداکثر پاس کیفیت برای هر ایمیل (در حالت فقط رایگان حداکثر ۲ پاس اجرا می‌شود)",
                 value = maxAiCallsStr,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             ) { raw ->
