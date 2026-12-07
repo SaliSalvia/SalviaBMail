@@ -30,6 +30,8 @@ Custom AI endpoints implement the OpenAI-compatible **Chat Completions** contrac
 
 Use HTTPS with a valid certificate for production. HTTP is supported only after the user explicitly enables **Allow cleartext HTTP APIs** in network settings; this is intended for local/LAN inference servers and test endpoints. HTTP exposes API keys, prompts, report evidence and other request data to network observers. Never use it on an untrusted network or for production credentials. URL-embedded credentials are rejected; use the API-key/auth-header fields instead. Custom authentication headers and additional headers are supported.
 
+Under normal operation the app keeps OkHttp's native Android TLS socket factory; it does not install a custom SSL socket factory globally. The optional user-CA compatibility layer is constructed only when explicitly enabled at app startup. A change from off to on requires a full app restart; a construction failure is surfaced in Settings.
+
 The application uses Android's normal network stack through OkHttp, including the active system VPN, system DNS and ProxySelector. It does not force a VPN, bypass Android routing, disable TLS hostname verification, or accept invalid certificates. A certificate-based TLS interception proxy requires the corresponding CA to be installed and the explicit compatibility option to be enabled. HTTP status and DNS/TLS/TCP/timeout failures are reported separately.
 
 The app does not promise that arbitrary OpenAI-compatible APIs have identical model catalogs, parameter support, privacy, rate limits, billing, or idempotency. Provider-specific authentication and request/response semantics must still match the selected endpoint.
