@@ -676,14 +676,17 @@ class AiClient(private val client: OkHttpClient) {
      * client does not burn one 400 round-trip to learn them (see [learnQuirks] for the
      * fallback that learns unknown models from the 400 answer text).
      */
-    private fun defaultQuirks(provider: AiProvider, model: String): ParamQuirks {
+    internal fun usesCompletionTokenParam(provider: AiProvider, model: String): Boolean {
         val l = model.lowercase()
-        // Groq documents max_completion_tokens and deprecates max_tokens across Chat Completions.
-        val completionTokens = provider == AiProvider.GROQ ||
+        // Groq documents max_completion_tokens for Chat Completions. Cerebras GLM 4.7 does too.
+        return provider == AiProvider.GROQ ||
+            (provider.title.contains("Cerebras", ignoreCase = true) && l.contains("glm-4.7")) ||
             l.startsWith("gpt-5") || l.startsWith("o1") ||
             l.startsWith("o3") || l.startsWith("o4") || l.startsWith("codex")
-        return ParamQuirks(completionTokens = completionTokens)
     }
+
+    private fun defaultQuirks(provider: AiProvider, model: String): ParamQuirks =
+        ParamQuirks(completionTokens = usesCompletionTokenParam(provider, model))
 
     internal fun adaptMessagesForProvider(provider: AiProvider, endpoint: String, messages: JSONArray): JSONArray {
         val isCohereCompatibility = provider.title.contains("Cohere", ignoreCase = true) ||
