@@ -32,7 +32,7 @@ Use HTTPS with a valid certificate for production. HTTP is supported only after 
 
 Under normal operation the app keeps OkHttp's native Android TLS socket factory; it does not install a custom SSL socket factory globally. The optional user-CA compatibility layer is constructed only when explicitly enabled at app startup. A change from off to on requires a full app restart; a construction failure is surfaced in Settings.
 
-The application uses Android's normal network stack through OkHttp, including the active system VPN, system DNS and ProxySelector. It does not force a VPN, bypass Android routing, disable TLS hostname verification, or accept invalid certificates. A certificate-based TLS interception proxy requires the corresponding CA to be installed and the explicit compatibility option to be enabled. HTTP status and DNS/TLS/TCP/timeout failures are reported separately.
+The application uses Android's normal network stack through OkHttp, including the active system VPN, system DNS and ProxySelector. It does not force a VPN, bypass Android routing, disable TLS hostname verification, or accept invalid certificates. HTTPS-to-HTTP downgrade redirects are disabled centrally. A certificate-based TLS interception proxy requires the corresponding CA to be installed and the explicit compatibility option to be enabled. HTTP status and DNS/TLS/TCP/timeout failures are reported separately.
 
 The app does not promise that arbitrary OpenAI-compatible APIs have identical model catalogs, parameter support, privacy, rate limits, billing, or idempotency. Provider-specific authentication and request/response semantics must still match the selected endpoint.
 
