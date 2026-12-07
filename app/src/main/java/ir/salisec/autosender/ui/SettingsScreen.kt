@@ -397,7 +397,7 @@ fun SettingsScreen(
                 updateCfg { c -> c.copy(key = v, verified = false) }
             }
             LabeledField(
-                if (prov.custom) "آدرس Endpoint (فقط HTTPS؛ آدرس کامل chat/completions یا پایهٔ /v1)" else "آدرس Endpoint",
+                if (prov.custom) "آدرس Endpoint (HTTPS یا HTTP؛ مسیر کامل chat/completions یا پایهٔ /v1)" else "آدرس Endpoint",
                 cfg.endpoint,
                 placeholder = prov.defaultEndpoint,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
@@ -405,7 +405,11 @@ fun SettingsScreen(
                 updateCfg { c -> c.copy(endpoint = v, verified = false) }
             }
             if (cfg.endpoint.trim().startsWith("http://", ignoreCase = true)) {
-                Chip("فقط HTTPS پشتیبانی می‌شود؛ آدرس http:// توسط اندروید مسدود است.", RedErr)
+                if (s.allowInsecureHttpApis) {
+                    Chip("HTTP ساده فعال است؛ کلید API و داده‌ها بدون رمزنگاری ارسال می‌شوند.", OrangeWarn)
+                } else {
+                    Chip("این Endpoint از HTTP استفاده می‌کند و تا زمان فعال‌سازی اجازه HTTP در تنظیمات شبکه مسدود خواهد بود.", RedErr)
+                }
             }
             if (prov.custom) {
                 FilterChip(
@@ -994,7 +998,22 @@ fun SettingsScreen(
                 },
                 label = { Text("اعتماد به گواهی‌های نصب‌شدهٔ کاربر (برای VPN/پروکسی فیلترشکن)") }
             )
-            SubTitle("این حالت امنیت اتصال را کمی کاهش می‌دهد (یک گواهی نصب‌شده توسط هر کسی با دسترسی به گوشی می‌تواند ترافیک را ببیند). فقط در صورت خطای SSL روی همهٔ سرویس‌ها فعالش کنید. سرویس‌های دیگر برنامه (You.com، Brevo، IMAP/SMTP) هم از همین تنظیم پیروی می‌کنند.")
+            SubTitle("این گزینه فقط برای سرورهایی است که TLS را با یک CA نصب‌شده روی گوشی امضا می‌کنند. گواهی همچنان اعتبارسنجی می‌شود و هیچ بررسی TLS غیرفعال نمی‌شود. فعال‌کردن آن به معنی اعتماد به CAهای کاربر است.")
+            FilterChip(
+                selected = s.allowInsecureHttpApis,
+                onClick = {
+                    val next = s.copy(allowInsecureHttpApis = !s.allowInsecureHttpApis)
+                    app.prefs.save(next)
+                    s = next
+                    saved = true
+                },
+                label = { Text("اجازه HTTP ساده برای APIهای محلی/آزمایشی") }
+            )
+            if (s.allowInsecureHttpApis) {
+                SubTitle("هشدار امنیتی: HTTP رمزنگاری ندارد. کلیدهای API، promptها و داده‌های گزارش ممکن است در شبکه قابل مشاهده باشند. فقط برای localhost/LAN یا محیط آزمایشی استفاده کنید؛ برای سرویس واقعی HTTPS را انتخاب کنید.")
+            } else {
+                SubTitle("HTTP به‌صورت پیش‌فرض مسدود است. برای endpointهای محلی مثل Ollama می‌توانید اجازه را صریحاً فعال کنید؛ APIهای اینترنتی را با HTTPS نگه دارید.")
+            }
         }
 
         BigButton(
