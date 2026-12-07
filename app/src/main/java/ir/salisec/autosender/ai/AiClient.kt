@@ -106,10 +106,26 @@ class AiClient(private val client: OkHttpClient) {
 
     /** "PROVIDER|model" -> epoch ms until which the model is skipped (quota used up). */
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
+    /** Provider-wide cooldowns are used for shared account quotas, such as OpenRouter's free RPM/RPD. */
+    private val providerCooldownUntil = ConcurrentHashMap<String, Long>()
 
     private fun cooldownKey(p: AiProvider, model: String) = p.id + "|" + model
 
+    internal fun isProviderCoolingDown(p: AiProvider): Boolean {
+        val until = providerCooldownUntil[p.id] ?: return false
+        if (System.currentTimeMillis() >= until) {
+            providerCooldownUntil.remove(p.id)
+            return false
+        }
+        return true
+    }
+
+    internal fun markProviderExhausted(p: AiProvider, forMs: Long = QUOTA_COOLDOWN_MS) {
+        providerCooldownUntil[p.id] = System.currentTimeMillis() + forMs
+    }
+
     private fun isCoolingDown(p: AiProvider, model: String): Boolean {
+        if (isProviderCoolingDown(p)) return true
         val until = cooldownUntil[cooldownKey(p, model)] ?: return false
         if (System.currentTimeMillis() >= until) {
             cooldownUntil.remove(cooldownKey(p, model))
@@ -188,6 +204,9 @@ class AiClient(private val client: OkHttpClient) {
         val cfg = s.config(provider)
         if (s.freeOnlyAi && !provider.freeTier) {
             return@withContext Result.failure(IllegalStateException("حالت فقط رایگان فعال است؛ درخواست به پرووایدر پولی ${provider.title} مسدود شد."))
+        }
+        if (isProviderCoolingDown(provider)) {
+            return@withContext Result.failure(IllegalStateException("سهمیه اشتراکی رایگان ${provider.title} موقتاً تمام شده؛ برای جلوگیری از مصرف درخواست‌های بی‌فایده، تا پایان مهلت سهمیه متوقف شده است."))
         }
         if (cfg.key.isBlank()) {
             return@withContext Result.failure(IllegalStateException("کلید API ${provider.title} وارد نشده است"))
@@ -307,12 +326,12 @@ class AiClient(private val client: OkHttpClient) {
                 if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
-                    if (out.daily) markExhausted(provider, candidate)
                     if (provider == AiProvider.OPENROUTER) {
                         // Both RPM and RPD are shared across OpenRouter's free variants.
-                        if (!out.daily) markExhausted(provider, candidate, 60_000L)
+                        markProviderExhausted(provider, if (out.daily) QUOTA_COOLDOWN_MS else 60_000L)
                         break
                     }
+                    if (out.daily) markExhausted(provider, candidate)
                 }
                 // Bad key: no other model of this provider can succeed
                 if (out.code == 401 || out.code == 402 || out.code == 403) break
@@ -491,7 +510,7 @@ class AiClient(private val client: OkHttpClient) {
     internal fun isFreeTierModel(provider: AiProvider, model: String): Boolean {
         val id = model.lowercase()
         return when (provider) {
-            AiProvider.GOOGLE -> ("flash" in id || "gemma" in id) && "preview" !in id
+            AiProvider.GOOGLE -> id in setOf("gemini-3.8-flash", "gemini-3.5-flash-lite")
             AiProvider.GROQ -> id in setOf(
                 "openai/gpt-oss-120b",
                 "openai/gpt-oss-20b",
@@ -505,12 +524,10 @@ class AiClient(private val client: OkHttpClient) {
     private fun freeTierPriority(provider: AiProvider, model: String): Int {
         val id = model.lowercase()
         return when (provider) {
-            AiProvider.GOOGLE -> when {
-                "flash-lite" in id -> 1100
-                "flash" in id && "preview" !in id -> 1000
-                "gemma" in id -> 800
-                "pro" in id -> 100
-                else -> 400
+            AiProvider.GOOGLE -> when (id) {
+                "gemini-3.8-flash" -> 1100
+                "gemini-3.5-flash-lite" -> 1000
+                else -> 0
             }
             AiProvider.GROQ -> when {
                 "gpt-oss-120b" in id -> 1100
@@ -1247,11 +1264,12 @@ ${untrustedSourceBoundary()}"""
                         val rl = classifyRateLimit(raw.body, raw.retryAfter)
                         val longWait = (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS
                         if (rl.daily || longWait) {
-                            markExhausted(
-                                provider,
-                                model,
-                                if (rl.daily) QUOTA_COOLDOWN_MS else (rl.retryAfterMs ?: QUOTA_COOLDOWN_MS)
-                            )
+                            val cooldownMs = if (rl.daily) QUOTA_COOLDOWN_MS else (rl.retryAfterMs ?: QUOTA_COOLDOWN_MS)
+                            if (provider == AiProvider.OPENROUTER) {
+                                markProviderExhausted(provider, cooldownMs)
+                            } else {
+                                markExhausted(provider, model, cooldownMs)
+                            }
                             throw AiQuotaException(lastError, provider, model)
                         }
                         val retryMs = rl.retryAfterMs
