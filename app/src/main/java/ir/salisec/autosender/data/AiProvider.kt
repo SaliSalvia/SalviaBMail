@@ -57,7 +57,7 @@ data class AiProvider(
             keyPlaceholder = "AIza...",
             keyUrl = "https://aistudio.google.com/apikey",
             freeTier = true,
-            fallbackModel = "gemini-3.1-flash-lite",
+            fallbackModel = "gemini-3.8-flash",
             hint = "سطح رایگان با سقف روزانه/دقیقه‌ای جدا برای هر مدل. سقف‌ها زیاد تغییر می‌کنند؛ اگر مدل قوی‌تر سهمیه رایگان نداشته باشد، برنامه خودکار سراغ مدل بعدی می‌رود. توجه: در سطح رایگان، گوگل ممکن است از ورودی‌ها برای بهبود محصولاتش استفاده کند."
         )
         val GROQ = AiProvider(
