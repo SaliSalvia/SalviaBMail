@@ -86,6 +86,8 @@ class AiQuotaException(message: String, val provider: AiProvider, val model: Str
 
 /** Non-retryable 4xx (bad key, bad request...). The message always contains "HTTP <code>". */
 private class AiHttpException(message: String, val code: Int) : RuntimeException(message)
+/** A POST failed at the transport layer; delivery to the AI provider may be ambiguous. */
+private class AiTransportException(message: String, cause: Throwable) : RuntimeException(message, cause)
 
 /**
  * OpenAI-compatible maximum-conversion B2B copy engine. One client serves every [AiProvider]
@@ -289,6 +291,7 @@ class AiClient(private val client: OkHttpClient) {
                     winnerLatency = System.currentTimeMillis() - t0
                     break
                 }
+                if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
                     if (out.daily) markExhausted(provider, candidate)
@@ -762,6 +765,10 @@ class AiClient(private val client: OkHttpClient) {
                     break@providerLoop
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AiTransportException) {
+                    // The provider may have processed the POST before the response was lost.
+                    // Do not try another model/provider and risk duplicate generation charges.
+                    throw e
                 } catch (e: Exception) {
                     lastDraftError = e
                     // Bad API key: no other model of THIS provider can succeed, but another provider might
@@ -789,12 +796,16 @@ class AiClient(private val client: OkHttpClient) {
                 callModel(s, usedProvider, criticMessages, reviewModel.ifBlank { activeModel }, 0.4, 2800)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: AiTransportException) {
+                null
             } catch (_: Exception) {
                 if (reviewModel != activeModel) {
                     try {
                         callModel(s, usedProvider, criticMessages, activeModel, 0.4, 2800)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (_: AiTransportException) {
+                        null
                     } catch (_: Exception) { null }
                 } else null
             }
@@ -1168,9 +1179,8 @@ ${untrustedSourceBoundary()}"""
                 throw e
             } catch (e: IOException) {
                 // A dropped response after POST may still have been processed by the provider.
-                // Do not blindly retry and risk duplicate generation/charges; surface the exact
-                // transport diagnosis and let the next configured provider be considered.
-                throw RuntimeException(friendlyNetworkError(provider, e), e)
+                // Do not blindly retry or fall back to another model/provider and risk duplicate charges.
+                throw AiTransportException(friendlyNetworkError(provider, e), e)
             } catch (e: Exception) {
                 lastError = (e.message ?: lastError).take(300)
             }
