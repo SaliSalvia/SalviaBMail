@@ -1,6 +1,7 @@
 package ir.salisec.autosender.mail
 
 import ir.salisec.autosender.data.Settings
+import ir.salisec.autosender.net.ApiNetworkDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -264,12 +265,15 @@ object EmailAutoconfig {
                             outMsg = "اتصال Brevo API تأیید شد ✓" + if (plan.isNotBlank()) " (پلن: $plan)" else ""
                         } else {
                             outOk = false
-                            outMsg = "خطای Brevo HTTP ${resp.code}: ${body.take(120)}"
+                            outMsg = ApiNetworkDiagnostics.friendlyHttpError("Brevo", resp.code, body)
                         }
                     }
+                } catch (e: java.io.IOException) {
+                    outOk = false
+                    outMsg = ApiNetworkDiagnostics.friendlyNetworkError("Brevo", e)
                 } catch (e: Exception) {
                     outOk = false
-                    outMsg = "خطای شبکه Brevo: " + (e.message?.take(120) ?: "")
+                    outMsg = "خطای Brevo: " + (e.message?.take(160) ?: e.javaClass.simpleName)
                 }
             } else {
                 try {
