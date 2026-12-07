@@ -28,6 +28,11 @@ object NetworkCompat {
     var initializationError: String? = null
         private set
 
+    /** True only when the current OkHttp client was built with the compatibility socket factory. */
+    @Volatile
+    var compatibilitySocketFactoryInstalled: Boolean = false
+        private set
+
     private val secureTrustManager: X509TrustManager by lazy {
         val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         factory.init(null as KeyStore?)
@@ -83,9 +88,11 @@ object NetworkCompat {
             val trustManager = compositeTrustManager
             builder.sslSocketFactory(socketFactory, trustManager).also {
                 initializationError = null
+                compatibilitySocketFactoryInstalled = true
             }
         } catch (e: Exception) {
             initializationError = e.message?.take(180) ?: e.javaClass.simpleName
+            compatibilitySocketFactoryInstalled = false
             builder
         }
 }
