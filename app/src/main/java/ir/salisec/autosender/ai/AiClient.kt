@@ -366,6 +366,14 @@ class AiClient(private val client: OkHttpClient) {
         }
     }
 
+    internal fun effectiveChatHttpCode(httpCode: Int, body: String): Int {
+        if (httpCode !in 200..299) return httpCode
+        val parsed = runCatching { JSONObject(body) }.getOrNull() ?: return httpCode
+        val hasChoices = parsed.optJSONArray("choices")?.length()?.let { it > 0 } == true
+        val embeddedCode = parsed.optJSONObject("error")?.optInt("code", 0) ?: 0
+        return if (!hasChoices && embeddedCode >= 400) embeddedCode else httpCode
+    }
+
     private fun probeSingleModel(
         provider: AiProvider,
         cfg: ProviderConfig,
@@ -389,13 +397,19 @@ class AiClient(private val client: OkHttpClient) {
         if (raw.code == 400 && extraParams(provider, modelId).isNotEmpty()) {
             raw = postChatLearning(provider, cfg, endpoint, modelId, msgs, temp, tokens, false, c)
         }
+        val effectiveCode = effectiveChatHttpCode(raw.code, raw.body)
+        val parsed = runCatching { JSONObject(raw.body) }.getOrNull()
+        val choices = parsed?.optJSONArray("choices")
+        val errorMessage = parsed?.optJSONObject("error")?.optString("message")
+            ?.takeIf { it.isNotBlank() } ?: raw.body
         when {
-            raw.code in 200..299 && raw.body.contains("choices") -> ProbeOutcome(true, raw.code)
-            raw.code == 429 -> {
+            effectiveCode in 200..299 && choices != null && choices.length() > 0 ->
+                ProbeOutcome(true, effectiveCode)
+            effectiveCode == 429 -> {
                 val rl = classifyRateLimit(raw.body, raw.retryAfter)
-                ProbeOutcome(false, 429, rl.daily || (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS, raw.body.take(160))
+                ProbeOutcome(false, 429, rl.daily || (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS, errorMessage.take(160))
             }
-            else -> ProbeOutcome(false, raw.code, false, raw.body.take(160))
+            else -> ProbeOutcome(false, effectiveCode, false, errorMessage.take(160))
         }
     } catch (e: CancellationException) {
         throw e
@@ -1197,7 +1211,7 @@ ${untrustedSourceBoundary()}"""
             val hasChoices = choicesArr != null && choicesArr.length() > 0
             val bodyError = parsed?.optJSONObject("error")
             val bodyErrorCode = bodyError?.optInt("code", 0) ?: 0
-            val httpCode = if (!hasChoices && bodyErrorCode >= 400) bodyErrorCode else raw.code
+            val httpCode = effectiveChatHttpCode(raw.code, raw.body)
             val errorText = if (httpCode != raw.code) {
                 bodyError?.optString("message").orEmpty().take(240)
             } else raw.body.take(240)
