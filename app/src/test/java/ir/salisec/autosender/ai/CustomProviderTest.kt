@@ -155,6 +155,33 @@ class CustomProviderTest {
         assertTrue(ProviderConfig().extraHeaderPairs().isEmpty())
     }
 
+    @Test fun providerSpecificTokenDialectUsesDocumentedCompletionField() {
+        val cerebras = ProviderCatalog.instantiate(
+            ProviderCatalog.presets.first { it.title == "Cerebras" },
+            "CEREBRAS_TEST"
+        ).provider
+        assertTrue(client.usesCompletionTokenParam(AiProvider.GROQ, "openai/gpt-oss-120b"))
+        assertTrue(client.usesCompletionTokenParam(cerebras, "zai-glm-4.7"))
+        assertFalse(client.usesCompletionTokenParam(AiProvider.GOOGLE, "gemini-3.1-flash-lite"))
+        assertFalse(client.usesCompletionTokenParam(AiProvider.fromId("COHERE"), "command-a-plus-05-2026"))
+    }
+
+    @Test fun catalogEndpointsAndFallbacksMatchCurrentProviderContracts() {
+        val together = ProviderCatalog.presets.first { it.title == "Together AI" }
+        assertEquals("https://api.together.ai/v1/chat/completions", together.endpoint)
+        assertEquals("Qwen/Qwen3.5-9B", together.fallbackModel)
+
+        val deepseek = ProviderCatalog.presets.first { it.title == "DeepSeek" }
+        assertEquals("deepseek-flash", deepseek.fallbackModel)
+
+        val cerebras = ProviderCatalog.presets.first { it.title == "Cerebras" }
+        assertEquals("zai-glm-4.7", cerebras.fallbackModel)
+
+        val cohere = ProviderCatalog.presets.first { it.title == "Cohere" }
+        assertEquals("https://api.cohere.ai/compatibility/v1/chat/completions", cohere.endpoint)
+        assertEquals("command-a-plus-05-2026", cohere.fallbackModel)
+    }
+
     @Test fun cohereCompatibilityMapsSystemToDeveloperRole() {
         val input = org.json.JSONArray()
             .put(org.json.JSONObject().put("role", "system").put("content", "system instructions"))
