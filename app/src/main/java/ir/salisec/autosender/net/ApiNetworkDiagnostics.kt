@@ -58,7 +58,7 @@ object ApiNetworkDiagnostics {
             is SSLPeerUnverifiedException ->
                 "هویت TLS میزبان " + label + " تأیید نشد (گواهی یا نام دامنه با میزبان مطابقت ندارد). گواهی سرور و آدرس Endpoint را بررسی کنید."
             is SSLHandshakeException, is CertificateException ->
-                "اعتبارسنجی گواهی TLS برای " + label + " ناموفق بود. گواهی، زنجیره CA، ساعت دستگاه و در صورت استفاده از CA شخصی، تنظیم سازگاری گواهی را بررسی کنید."
+                "اعتبارسنجی گواهی TLS برای " + label + " ناموفق بود. گواهی، زنجیره CA، ساعت دستگاه و در صورت استفاده از CA شخصی، «حالت سازگاری شبکه» را بررسی کنید."
             is SSLException ->
                 "مذاکره TLS با " + label + " ناموفق بود. نسخه TLS، گواهی سرور و پیکربندی HTTPS مقصد را بررسی کنید."
             is SocketTimeoutException ->
