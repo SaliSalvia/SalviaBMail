@@ -314,7 +314,9 @@ class Enricher(
         .replace("&#x200c;", "\u200C")
 
     private fun runSearch(s: Settings, query: String): Pair<String, List<String>>? = try {
-        if (ApiEndpointPolicy.validationError(s.youEndpoint, s.allowInsecureHttpApis) != null) return null
+        ApiEndpointPolicy.validationError(s.youEndpoint, s.allowInsecureHttpApis)?.let {
+            throw IllegalArgumentException(it)
+        }
         val payload = JSONObject()
             .put("query", query)
             .put("count", s.youCount.coerceIn(1, 10))
