@@ -67,7 +67,7 @@ data class AiProvider(
             keyPlaceholder = "gsk_...",
             keyUrl = "https://console.groq.com/keys",
             freeTier = true,
-            fallbackModel = "llama-3.3-70b-versatile",
+            fallbackModel = "openai/gpt-oss-120b",
             hint = "سطح رایگان با سقف درخواست و توکن در دقیقه و در روز برای هر مدل؛ بسیار سریع. وقتی سقف روزانهٔ یک مدل پر شود، مدل بعدی امتحان می‌شود."
         )
         val OPENROUTER = AiProvider(
@@ -78,8 +78,8 @@ data class AiProvider(
             keyPlaceholder = "sk-or-...",
             keyUrl = "https://openrouter.ai/keys",
             freeTier = true,
-            fallbackModel = "meta-llama/llama-3.3-70b-instruct:free",
-            hint = "فقط مدل‌های رایگان (:free) انتخاب می‌شوند؛ سقف روزانهٔ مشترک برای همهٔ آن‌ها حدود چند ده درخواست است و با شارژ حداقلی حساب بالا می‌رود. اگر خطای data policy / Free model publication دیدید، در تنظیمات Privacy حساب OpenRouter استفاده از مدل‌های رایگان را مجاز کنید. توجه: ارائه‌دهندگان مدل‌های رایگان ممکن است ورودی را ثبت یا برای آموزش استفاده کنند."
+            fallbackModel = "openrouter/free",
+            hint = "مسیریاب رسمی مدل‌های رایگان؛ هر درخواست به یک مدل رایگان سازگار هدایت می‌شود. سقف سطح رایگان فعلی: ۲۰ درخواست در دقیقه و ۵۰ درخواست در روز؛ درخواست‌های ناموفق هم ممکن است در سقف روزانه محاسبه شوند. مدل‌ها و محدودیت‌ها متغیرند. پیش از ارسال گزارش یا داده حساس، سیاست نگهداری داده ارائه‌دهنده نهایی را بررسی کنید."
         )
 
         /** Providers shipped with the app, in fallback order. */
@@ -162,12 +162,12 @@ object ProviderCatalog {
         ProviderPreset("DeepSeek", "https://api.deepseek.com/v1/chat/completions", "sk-...", "https://platform.deepseek.com/api_keys", false, "deepseek-chat"),
         ProviderPreset("Mistral", "https://api.mistral.ai/v1/chat/completions", "...", "https://console.mistral.ai/api-keys", false, "mistral-small-latest"),
         ProviderPreset("xAI (Grok)", "https://api.x.ai/v1/chat/completions", "xai-...", "https://console.x.ai", false),
-        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", true),
-        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", true),
+        ProviderPreset("Cerebras", "https://api.cerebras.ai/v1/chat/completions", "csk-...", "https://cloud.cerebras.ai", false),
+        ProviderPreset("SambaNova", "https://api.sambanova.ai/v1/chat/completions", "...", "https://cloud.sambanova.ai/apis", false),
         ProviderPreset("Together AI", "https://api.together.xyz/v1/chat/completions", "...", "https://api.together.ai/settings/api-keys", false),
         ProviderPreset("DeepInfra", "https://api.deepinfra.com/v1/openai/chat/completions", "...", "https://deepinfra.com/dash/api_keys", false),
         ProviderPreset("Fireworks AI", "https://api.fireworks.ai/inference/v1/chat/completions", "fw_...", "https://fireworks.ai/account/api-keys", false),
-        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", true),
+        ProviderPreset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1/chat/completions", "nvapi-...", "https://build.nvidia.com", false),
         ProviderPreset("Hugging Face", "https://router.huggingface.co/v1/chat/completions", "hf_...", "https://huggingface.co/settings/tokens", false),
         ProviderPreset("Cohere", "https://api.cohere.ai/compatibility/v1/chat/completions", "...", "https://dashboard.cohere.com/api-keys", false)
     )
