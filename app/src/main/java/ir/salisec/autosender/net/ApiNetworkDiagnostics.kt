@@ -70,7 +70,7 @@ object ApiNetworkDiagnostics {
             is ProtocolException ->
                 "پاسخ یا تغییرمسیر HTTP از " + label + " با پروتکل مورد انتظار سازگار نیست."
             is IOException ->
-                "ارتباط شبکه با " + label + " شکست خورد (" + cause.javaClass.simpleName + "). جزئیات فنی را بررسی کنید؛ این پیام به‌تنهایی خرابی VPN را ثابت نمی‌کند."
+                "ارتباط شبکه با " + label + " شکست خورد (" + cause.javaClass.simpleName + "). جزئیات فنی را بررسی کنید؛ این خطا به‌تنهایی علت را مشخص نمی‌کند."
             else ->
                 "ارتباط با " + label + " ناموفق بود (" + cause.javaClass.simpleName + "): " + cause.message.orEmpty().take(140)
         }
