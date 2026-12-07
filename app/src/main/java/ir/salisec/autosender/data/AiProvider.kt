@@ -199,7 +199,7 @@ object ProviderCatalog {
             keyUrl = "",
             freeTier = false,
             fallbackModel = "",
-            hint = "هر API سازگار با OpenAI (فقط HTTPS): نشانی Endpoint، کلید و در صورت نیاز هدر احراز هویت و هدرهای اضافه را وارد کنید.",
+            hint = "هر API سازگار با OpenAI Chat Completions: نشانی HTTPS را ترجیح دهید؛ HTTP فقط برای سرور محلی/آزمایشی و پس از فعال‌سازی اجازه HTTP در تنظیمات شبکه. کلید و هدرهای احراز هویت اختصاصی نیز پشتیبانی می‌شوند.",
             custom = true
         )
     )
