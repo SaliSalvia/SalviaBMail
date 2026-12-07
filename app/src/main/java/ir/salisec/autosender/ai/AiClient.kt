@@ -61,7 +61,8 @@ private class ProbeOutcome(
     val ok: Boolean,
     val code: Int = 0,
     val daily: Boolean = false,
-    val message: String = ""
+    val message: String = "",
+    val retryAfterMs: Long? = null
 )
 
 /**
@@ -293,10 +294,15 @@ class AiClient(private val client: OkHttpClient) {
                         )
                     }
                     if (out.code == 429) {
+                        val cooldownMs = when {
+                            out.daily -> QUOTA_COOLDOWN_MS
+                            out.retryAfterMs != null -> out.retryAfterMs.coerceAtLeast(60_000L)
+                            else -> 60_000L
+                        }
                         if (provider == AiProvider.OPENROUTER) {
-                            markProviderExhausted(provider, if (out.daily) QUOTA_COOLDOWN_MS else 60_000L)
-                        } else if (out.daily) {
-                            markExhausted(provider, direct)
+                            markProviderExhausted(provider, cooldownMs)
+                        } else {
+                            markExhausted(provider, direct, cooldownMs)
                         }
                     }
                     if (out.code == 401 || out.code == 402 || out.code == 403) {
@@ -320,6 +326,11 @@ class AiClient(private val client: OkHttpClient) {
             var lastOutcome: ProbeOutcome? = null
             var quotaFailures = 0
             val tryList = ranked.filterNot { isCoolingDown(provider, it) }.take(PROBE_LIMIT)
+            if (tryList.isEmpty()) {
+                return@withContext Result.failure(
+                    RuntimeException("همه مدل‌های رایگان ${provider.title} در cooldown سهمیه هستند؛ درخواست آزمایشی جدید ارسال نشد.")
+                )
+            }
             for (candidate in tryList) {
                 probed.add(candidate)
                 val t0 = System.currentTimeMillis()
@@ -333,12 +344,17 @@ class AiClient(private val client: OkHttpClient) {
                 if (out.code == 0) break // DNS/TLS/TCP failure affects the whole endpoint, not one model.
                 if (out.code == 429) {
                     quotaFailures++
+                    val cooldownMs = when {
+                        out.daily -> QUOTA_COOLDOWN_MS
+                        out.retryAfterMs != null -> out.retryAfterMs.coerceAtLeast(60_000L)
+                        else -> 60_000L
+                    }
                     if (provider == AiProvider.OPENROUTER) {
                         // Both RPM and RPD are shared across OpenRouter's free variants.
-                        markProviderExhausted(provider, if (out.daily) QUOTA_COOLDOWN_MS else 60_000L)
+                        markProviderExhausted(provider, cooldownMs)
                         break
                     }
-                    if (out.daily) markExhausted(provider, candidate)
+                    markExhausted(provider, candidate, cooldownMs)
                 }
                 // Bad key: no other model of this provider can succeed
                 if (out.code == 401 || out.code == 402 || out.code == 403) break
@@ -434,7 +450,13 @@ class AiClient(private val client: OkHttpClient) {
                 ProbeOutcome(true, effectiveCode)
             effectiveCode == 429 -> {
                 val rl = classifyRateLimit(raw.body, raw.retryAfter)
-                ProbeOutcome(false, 429, rl.daily || (rl.retryAfterMs ?: 0L) > LONG_WAIT_MS, errorMessage.take(160))
+                ProbeOutcome(
+                    false,
+                    429,
+                    rl.daily,
+                    errorMessage.take(160),
+                    rl.retryAfterMs
+                )
             }
             else -> ProbeOutcome(false, effectiveCode, false, errorMessage.take(160))
         }
@@ -1287,7 +1309,12 @@ ${untrustedSourceBoundary()}"""
                         }
                         val retryMs = rl.retryAfterMs
                         if (!provider.freeTier || retryMs == null || attempt == maxAttempts - 1) {
-                            markExhausted(provider, model, 60_000L)
+                            if (provider == AiProvider.OPENROUTER) {
+                                // A missing Retry-After still applies to the shared free-model pool.
+                                markProviderExhausted(provider, 60_000L)
+                            } else {
+                                markExhausted(provider, model, 60_000L)
+                            }
                             throw AiQuotaException(lastError, provider, model)
                         }
                         delay(retryMs.coerceIn(1000L, 30_000L))
