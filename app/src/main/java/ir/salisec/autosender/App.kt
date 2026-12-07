@@ -162,13 +162,22 @@ class App : Application() {
     // The compatibility SSL layer is installed once here; NetworkCompat.enabled
     // (mirroring Settings.trustUserCas) decides per handshake whether user-added
     // CA certificates are also accepted (VPN/proxy environments).
-    val ok: OkHttpClient = NetworkCompat.apply(
-        OkHttpClient.Builder()
+    lateinit var ok: OkHttpClient
+        private set
+
+    private fun createHttpClient(trustUserCas: Boolean): OkHttpClient {
+        val builder = OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(120, TimeUnit.SECONDS)
-    ).build()
+
+        // Keep OkHttp/Android's native TLS path untouched for normal operation.
+        // The custom socket factory is installed only when the user explicitly
+        // opted in to trust a user-installed CA (e.g. a TLS-inspecting proxy).
+        return if (trustUserCas) NetworkCompat.apply(builder).build() else builder.build()
+    }
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -182,7 +191,9 @@ class App : Application() {
             .fallbackToDestructiveMigrationFrom(1)
             .build()
         prefs = Prefs(this)
-        NetworkCompat.enabled = prefs.load().trustUserCas
+        val initialSettings = prefs.load()
+        NetworkCompat.enabled = initialSettings.trustUserCas
+        ok = createHttpClient(initialSettings.trustUserCas)
         ai = AiClient(ok)
         enricher = Enricher(ok, db.companyCacheDao())
         inbox = InboxClient()
