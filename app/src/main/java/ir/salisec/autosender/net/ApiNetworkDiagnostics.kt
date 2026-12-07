@@ -49,6 +49,27 @@ object ApiEndpointPolicy {
 
 /** Converts transport failures into accurate, actionable diagnostics without blaming VPN by default. */
 object ApiNetworkDiagnostics {
+    /**
+     * These failures happen before an HTTP request body can be delivered to the API.
+     * They are safe to fail over to another provider without risking duplicate generation.
+     * A generic SocketException/IOException is intentionally NOT classified as pre-send:
+     * it may occur after the request was transmitted.
+     */
+    fun isDefinitelyPreSendFailure(error: Throwable): Boolean {
+        val cause = rootCause(error)
+        return when (cause) {
+            is UnknownHostException,
+            is ConnectException,
+            is java.net.NoRouteToHostException,
+            is SSLException,
+            is CertificateException,
+            is UnknownServiceException -> true
+            is SocketTimeoutException ->
+                cause.message.orEmpty().contains("connect", ignoreCase = true)
+            else -> false
+        }
+    }
+
     fun friendlyNetworkError(service: String, error: Throwable): String {
         val cause = rootCause(error)
         val label = service.ifBlank { "API" }
